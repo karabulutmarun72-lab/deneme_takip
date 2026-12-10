@@ -5,7 +5,7 @@ from datetime import date, datetime
 import pandas as pd
 import streamlit as st
 from reportlab.lib import colors
-from reportlab.lib.pagesizes import A4
+from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import cm
 from reportlab.pdfbase import pdfmetrics
@@ -30,6 +30,7 @@ DERSLER = [
     "Din Kültürü",
     "Yabancı Dil",
 ]
+
 
 # ---------------------------------------------------------
 # PDF TÜRKÇE FONT AYARI
@@ -99,7 +100,7 @@ def durum_etiketi_uret(ogrenci_denemeleri: pd.DataFrame) -> tuple[str, str]:
 
 
 # ---------------------------------------------------------
-# REPORTLAB PDF GELİŞİM KARNESİ ÜRETİCİ
+# ÖĞRENCİ BAZLI PDF GELİŞİM KARNESİ
 # ---------------------------------------------------------
 def pdf_karne_olustur(ogrenci: dict, df_ogr: pd.DataFrame, durum_baslik: str, durum_aciklama: str) -> bytes:
     font_norm, font_bold = turkce_font_yukle()
@@ -262,6 +263,116 @@ def pdf_karne_olustur(ogrenci: dict, df_ogr: pd.DataFrame, durum_baslik: str, du
 
 
 # ---------------------------------------------------------
+# TOPLU SINIF / DENEME PDF RAPORU
+# ---------------------------------------------------------
+def toplu_pdf_olustur(baslik_etiketi: str, df_ozet: pd.DataFrame) -> bytes:
+    font_norm, font_bold = turkce_font_yukle()
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buffer,
+        pagesize=landscape(A4),
+        rightMargin=1.2 * cm,
+        leftMargin=1.2 * cm,
+        topMargin=1.2 * cm,
+        bottomMargin=1.2 * cm,
+    )
+
+    styles = getSampleStyleSheet()
+    baslik_stil = ParagraphStyle(
+        "BaslikYatay",
+        parent=styles["Heading1"],
+        fontName=font_bold,
+        fontSize=13,
+        alignment=1,
+        spaceAfter=3,
+    )
+    alt_stil = ParagraphStyle(
+        "AltYatay",
+        parent=styles["Normal"],
+        fontName=font_norm,
+        fontSize=9.5,
+        alignment=1,
+        textColor=colors.HexColor("#444444"),
+        spaceAfter=10,
+    )
+    ozet_stil = ParagraphStyle(
+        "OzetYatay",
+        parent=styles["Normal"],
+        fontName=font_norm,
+        fontSize=9,
+        spaceAfter=8,
+    )
+
+    elemanlar = []
+    elemanlar.append(Paragraph("MEHMET AKİF İNAN ORTAOKULU - TOPLU DENEME İZLEME RAPORU", baslik_stil))
+    elemanlar.append(
+        Paragraph(f"Kapsam: {baslik_etiketi} | Rapor Tarihi: {date.today().strftime('%d.%m.%Y')}", alt_stil)
+    )
+
+    ort_son = df_ozet["Son Net"].mean() if not df_ozet.empty else 0.0
+    uyari_sayisi = (
+        df_ozet["Durum"].isin(["Ardışık Düşüş", "Ani Gerileme"]).sum() if not df_ozet.empty else 0
+    )
+    elemanlar.append(
+        Paragraph(
+            f"<b>İzlenen Öğrenci Sayısı:</b> {len(df_ozet)} | "
+            f"<b>Ortalama Son Net:</b> {ort_son:.2f} | "
+            f"<b>Yakın Takip / Uyarı Gerektiren Öğrenci:</b> {uyari_sayisi}",
+            ozet_stil,
+        )
+    )
+
+    kolonlar = ["Sınıf", "Öğrenci", "Deneme Sayısı", "İlk Net", "Son Net", "Değişim", "Durum", "Açıklama"]
+    tablo_verisi = [kolonlar]
+    for _, r in df_ozet.iterrows():
+        tablo_verisi.append(
+            [
+                str(r["Sınıf"]),
+                str(r["Öğrenci"]),
+                str(r["Deneme Sayısı"]),
+                f"{float(r['İlk Net']):.2f}",
+                f"{float(r['Son Net']):.2f}",
+                f"{float(r['Değişim']):+.2f}",
+                str(r["Durum"]),
+                str(r["Açıklama"])[:48],
+            ]
+        )
+
+    t_toplu = Table(
+        tablo_verisi,
+        colWidths=[1.8 * cm, 4.5 * cm, 2.3 * cm, 2.0 * cm, 2.0 * cm, 2.1 * cm, 3.2 * cm, 9.5 * cm],
+    )
+    t_toplu.setStyle(
+        TableStyle(
+            [
+                ("FONTNAME", (0, 0), (-1, 0), font_bold),
+                ("FONTNAME", (0, 1), (-1, -1), font_norm),
+                ("FONTSIZE", (0, 0), (-1, -1), 8),
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1B365D")),
+                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                ("ALIGN", (2, 0), (5, -1), "CENTER"),
+                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8FAFC")]),
+                ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E1")),
+                ("PADDING", (0, 0), (-1, -1), 4),
+            ]
+        )
+    )
+    elemanlar.append(t_toplu)
+
+    doc.build(elemanlar)
+    pdf_bytes = buffer.getvalue()
+    buffer.close()
+    return pdf_bytes
+
+
+def df_to_excel_bytes(df: pd.DataFrame, sayfa_adi: str = "Rapor") -> bytes:
+    cikti = io.BytesIO()
+    with pd.ExcelWriter(cikti, engine="openpyxl") as writer:
+        df.to_excel(writer, index=False, sheet_name=sayfa_adi[:31])
+    return cikti.getvalue()
+
+
+# ---------------------------------------------------------
 # TOPLU EXCEL / CSV ŞABLON ÜRETİMİ
 # ---------------------------------------------------------
 def sablon_excel_uret() -> bytes:
@@ -287,10 +398,7 @@ def sablon_excel_uret() -> bytes:
         }
     ]
     df_sablon = pd.DataFrame(ornek_veri)
-    cikti = io.BytesIO()
-    with pd.ExcelWriter(cikti, engine="openpyxl") as writer:
-        df_sablon.to_excel(writer, index=False, sheet_name="Deneme_Sonuclari")
-    return cikti.getvalue()
+    return df_to_excel_bytes(df_sablon, "Deneme_Sonuclari")
 
 
 # ---------------------------------------------------------
@@ -299,7 +407,7 @@ def sablon_excel_uret() -> bytes:
 veri = veri_yukle()
 
 st.title("📊 Öğrenci Deneme Sınavı İzleme ve Gelişim Paneli")
-st.caption("Mehmet Akif İnan Ortaokulu • Bireysel Akademik Takip & Raporlama Sistemi")
+st.caption("Mehmet Akif İnan Ortaokulu • Bireysel & Toplu Akademik Raporlama Sistemi")
 
 with st.sidebar:
     st.header("Yetkili Erişimi")
@@ -313,7 +421,7 @@ with st.sidebar:
 sekme_izleme, sekme_sinif, sekme_kayit, sekme_toplu = st.tabs(
     [
         "👤 Öğrenci Gelişim Kartı & PDF",
-        "🏫 Sınıf & Erken Uyarı Özeti",
+        "🏫 Sınıf & Toplu Raporlar",
         "➕ Tekli Kayıt Ekle",
         "📥 Excel / CSV Toplu Aktarım",
     ]
@@ -353,18 +461,6 @@ with sekme_izleme:
 
             st.info(f"**Değerlendirme:** {durum_aciklama}")
 
-            pdf_verisi = pdf_karne_olustur(secilen_ogr, df_ogr, durum_baslik, durum_aciklama)
-            st.download_button(
-                label="📄 Veli / Kurul İçin PDF Gelişim Karnesi İndir",
-                data=pdf_verisi,
-                file_name=f"{secilen_ogr['sinif']}_{secilen_ogr['ogrenci_id']}_Gelisim_Raporu.pdf",
-                mime="application/pdf",
-            )
-
-            st.subheader("Toplam Net Gelişim Grafiği")
-            st.line_chart(df_ogr.set_index("deneme_adi")[["toplam_net"]])
-
-            st.subheader("Deneme Bazlı Ders Netleri")
             ders_satirlari = []
             for _, satir in df_ogr.iterrows():
                 kayit = {
@@ -376,47 +472,127 @@ with sekme_izleme:
                 for ders in DERSLER:
                     kayit[ders] = satir["dersler"].get(ders, {}).get("Net", 0.0)
                 ders_satirlari.append(kayit)
-
             df_detay = pd.DataFrame(ders_satirlari)
+
+            col_dl1, col_dl2 = st.columns(2)
+            with col_dl1:
+                pdf_verisi = pdf_karne_olustur(secilen_ogr, df_ogr, durum_baslik, durum_aciklama)
+                st.download_button(
+                    label="📄 Öğrenci PDF Gelişim Karnesi İndir",
+                    data=pdf_verisi,
+                    file_name=f"{secilen_ogr['sinif']}_{secilen_ogr['ogrenci_id']}_Gelisim_Raporu.pdf",
+                    mime="application/pdf",
+                )
+            with col_dl2:
+                ogr_excel = df_to_excel_bytes(df_detay, "Ogrenci_Denemeleri")
+                st.download_button(
+                    label="📊 Öğrenci Deneme Geçmişini Excel İndir (.xlsx)",
+                    data=ogr_excel,
+                    file_name=f"{secilen_ogr['sinif']}_{secilen_ogr['ogrenci_id']}_Denemeler.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
+
+            st.subheader("Toplam Net Gelişim Grafiği")
+            st.line_chart(df_ogr.set_index("deneme_adi")[["toplam_net"]])
+
+            st.subheader("Deneme Bazlı Ders Netleri")
             st.dataframe(df_detay, use_container_width=True, hide_index=True)
 
             st.subheader("Ders Bazlı Trend Karşılaştırması")
             st.line_chart(df_detay.set_index("Deneme")[DERSLER])
 
 # ---------------------------------------------------------
-# 2. SEKME: SINIF & ERKEN UYARI ÖZETİ
+# 2. SEKME: SINIF & TOPLU RAPORLAR
 # ---------------------------------------------------------
 with sekme_sinif:
     if not veri["ogrenciler"] or not veri["denemeler"]:
-        st.info("Sınıf özeti için önce öğrenci ve deneme kayıtları oluşturulmalıdır.")
+        st.info("Toplu rapor için önce öğrenci ve deneme kayıtları oluşturulmalıdır.")
     else:
+        f_col1, f_col2 = st.columns(2)
         siniflar = ["Tümü"] + sorted({o["sinif"] for o in veri["ogrenciler"]})
-        secilen_sinif = st.selectbox("Sınıf Filtresi", siniflar)
+        secilen_sinif = f_col1.selectbox("Sınıf Filtresi", siniflar)
+
+        deneme_adlari = ["Tüm Denemeler (Genel Trend)"] + sorted(
+            {d["deneme_adi"] for d in veri["denemeler"]}
+        )
+        secilen_deneme = f_col2.selectbox("Deneme Filtresi", deneme_adlari)
 
         ozet_listesi = []
         for ogr in veri["ogrenciler"]:
             if secilen_sinif != "Tümü" and ogr["sinif"] != secilen_sinif:
                 continue
-            d_list = [d for d in veri["denemeler"] if d["ogrenci_id"] == ogr["ogrenci_id"]]
-            if not d_list:
-                continue
-            df_tmp = pd.DataFrame(d_list).sort_values("tarih")
-            durum, aciklama = durum_etiketi_uret(df_tmp)
-            ozet_listesi.append(
-                {
-                    "Sınıf": ogr["sinif"],
-                    "Öğrenci": ogr["ad_soyad"],
-                    "Deneme Sayısı": len(df_tmp),
-                    "İlk Net": df_tmp.iloc[0]["toplam_net"],
-                    "Son Net": df_tmp.iloc[-1]["toplam_net"],
-                    "Değişim": round(df_tmp.iloc[-1]["toplam_net"] - df_tmp.iloc[0]["toplam_net"], 2),
-                    "Durum": durum,
-                    "Açıklama": aciklama,
-                }
+
+            tum_ogr_d = sorted(
+                [d for d in veri["denemeler"] if d["ogrenci_id"] == ogr["ogrenci_id"]],
+                key=lambda x: x["tarih"],
             )
+            if not tum_ogr_d:
+                continue
+
+            if secilen_deneme == "Tüm Denemeler (Genel Trend)":
+                df_tmp = pd.DataFrame(tum_ogr_d)
+                durum, aciklama = durum_etiketi_uret(df_tmp)
+                ozet_listesi.append(
+                    {
+                        "Sınıf": ogr["sinif"],
+                        "Öğrenci": ogr["ad_soyad"],
+                        "Deneme Sayısı": len(df_tmp),
+                        "İlk Net": df_tmp.iloc[0]["toplam_net"],
+                        "Son Net": df_tmp.iloc[-1]["toplam_net"],
+                        "Değişim": round(df_tmp.iloc[-1]["toplam_net"] - df_tmp.iloc[0]["toplam_net"], 2),
+                        "Durum": durum,
+                        "Açıklama": aciklama,
+                    }
+                )
+            else:
+                secili_kayitlar = [d for d in tum_ogr_d if d["deneme_adi"] == secilen_deneme]
+                if not secili_kayitlar:
+                    continue
+                son_kayit = secili_kayitlar[-1]
+                idx_k = tum_ogr_d.index(son_kayit)
+                onceki_net = tum_ogr_d[idx_k - 1]["toplam_net"] if idx_k > 0 else son_kayit["toplam_net"]
+                fark = round(son_kayit["toplam_net"] - onceki_net, 2) if idx_k > 0 else 0.0
+                ozet_listesi.append(
+                    {
+                        "Sınıf": ogr["sinif"],
+                        "Öğrenci": ogr["ad_soyad"],
+                        "Deneme": secilen_deneme,
+                        "Tarih": son_kayit["tarih"],
+                        "Net": son_kayit["toplam_net"],
+                        "Öncekine Göre": fark,
+                        "Hedef Farkı": round(son_kayit["toplam_net"] - ogr["hedef_net"], 2),
+                        "Not": son_kayit.get("ogretmen_notu", ""),
+                    }
+                )
 
         if ozet_listesi:
-            st.dataframe(pd.DataFrame(ozet_listesi), use_container_width=True, hide_index=True)
+            df_ozet = pd.DataFrame(ozet_listesi)
+            st.dataframe(df_ozet, use_container_width=True, hide_index=True)
+
+            kapsam_metni = f"Sınıf: {secilen_sinif} | {secilen_deneme}"
+            t_col1, t_col2 = st.columns(2)
+
+            if "Durum" in df_ozet.columns:
+                with t_col1:
+                    toplu_pdf = toplu_pdf_olustur(kapsam_metni, df_ozet)
+                    st.download_button(
+                        label="📄 Toplu Sınıf / Trend PDF Raporu İndir",
+                        data=toplu_pdf,
+                        file_name=f"Toplu_Trend_Raporu_{secilen_sinif}.pdf",
+                        mime="application/pdf",
+                    )
+            else:
+                with t_col1:
+                    st.caption("Belirli bir deneme seçildiğinde Excel çıktısı üzerinden tüm detayları alabilirsiniz.")
+
+            with t_col2:
+                toplu_xlsx = df_to_excel_bytes(df_ozet, "Toplu_Rapor")
+                st.download_button(
+                    label="📊 Toplu Raporu Excel Olarak İndir (.xlsx)",
+                    data=toplu_xlsx,
+                    file_name=f"Toplu_Rapor_{secilen_sinif}.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
         else:
             st.warning("Seçilen filtreye ait deneme kaydı bulunamadı.")
 
