@@ -767,4 +767,240 @@ with tab_ogrenciler:
           st.warning("Bu öğrenciye ait kayıtlı deneme bulunmuyor.")
         else:
           gecmis_rows = []
-          for d_
+          for d_adi, d_veri in ogr_denemeleri.items():
+            satir = {
+                "Deneme Adı": d_adi,
+                "Sınav Tarihi": d_veri.get("tarih", "-"),
+                "Toplam D": d_veri.get("toplam_dogru"),
+                "Toplam Y": d_veri.get("toplam_yanlis"),
+                "Toplam Net": d_veri.get("toplam_net"),
+                "Puan": d_veri.get("puan"),
+            }
+            for ders_adi, d_detay in d_veri.get("dersler", {}).items():
+              satir[f"{ders_adi} D"] = d_detay.get("D")
+              satir[f"{ders_adi} Y"] = d_detay.get("Y")
+              satir[f"{ders_adi} Net"] = d_detay.get("Net")
+              satir[f"{ders_adi} %"] = d_detay.get("Basari_Yuzde")
+
+            for ek_k, ek_v in d_veri.get("ek_degerler", {}).items():
+              satir[guzel_sutun_adi(ek_k)] = ek_v
+
+            gecmis_rows.append(satir)
+
+          df_gecmis = pd.DataFrame(gecmis_rows)
+          st.markdown("#### Girdiği Tüm Denemelerin Tablosu")
+          st.dataframe(df_gecmis, use_container_width=True, hide_index=True)
+
+          if len(df_gecmis) >= 1:
+            g_col1, g_col2 = st.columns(2)
+            with g_col1:
+              st.markdown("**Denemelere Göre Toplam Net**")
+              st.line_chart(df_gecmis.set_index("Deneme Adı")["Toplam Net"])
+            with g_col2:
+              st.markdown("**Denemelere Göre Puan**")
+              st.line_chart(df_gecmis.set_index("Deneme Adı")["Puan"])
+
+          st.markdown("#### 📋 Seçili Denemenin Ders ve Sıralama Tablosu")
+          secilen_d_adi = st.selectbox(
+              "Deneme Seçin",
+              list(ogr_denemeleri.keys()),
+              key="ogrenci_tek_deneme_select",
+          )
+          if secilen_d_adi:
+            d_detay_veri = ogr_denemeleri[secilen_d_adi]
+
+            t_dogru = d_detay_veri.get("toplam_dogru")
+            t_yanlis = d_detay_veri.get("toplam_yanlis")
+            t_net = d_detay_veri.get("toplam_net")
+            t_puan = d_detay_veri.get("puan")
+
+            om1, om2, om3, om4 = st.columns(4)
+            om1.metric("Toplam Doğru", t_dogru if t_dogru is not None else "-")
+            om2.metric(
+                "Toplam Yanlış", t_yanlis if t_yanlis is not None else "-"
+            )
+            om3.metric("Toplam Net", t_net if t_net is not None else "-")
+            om4.metric("Puan", t_puan if t_puan is not None else "-")
+
+            ders_tablo_rows = []
+            for ders_adi, bilgi in d_detay_veri.get("dersler", {}).items():
+              ders_tablo_rows.append({
+                  "Ders": ders_adi,
+                  "Doğru (D)": bilgi.get("D"),
+                  "Yanlış (Y)": bilgi.get("Y"),
+                  "Net": bilgi.get("Net"),
+                  "Başarı (%)": bilgi.get("Basari_Yuzde"),
+              })
+
+            if ders_tablo_rows:
+              st.dataframe(
+                  pd.DataFrame(ders_tablo_rows),
+                  use_container_width=True,
+                  hide_index=True,
+              )
+
+            ek_degerler = d_detay_veri.get("ek_degerler", {})
+            if ek_degerler:
+              ek_rows = [
+                  {"Sıralama / Alan": guzel_sutun_adi(k), "Değer": v}
+                  for k, v in ek_degerler.items()
+              ]
+              st.markdown("**Sıralama ve Toplam Değerleri**")
+              st.dataframe(
+                  pd.DataFrame(ek_rows), use_container_width=True, hide_index=True
+              )
+
+# =========================================================
+# SEKME 3: KAYITLI DENEMELER ARŞİVİ & DENEME SİLME
+# =========================================================
+with tab_denemeler:
+  st.subheader("Sistemde Kayıtlı Tüm Denemeler")
+  denemeler = db.get("denemeler", {})
+  ogrenciler = db.get("ogrenciler", {})
+
+  if not denemeler:
+    st.info("Henüz kayıtlı deneme bulunmuyor.")
+  else:
+    deneme_ozet_rows = []
+    for d_adi, d_meta in denemeler.items():
+      netler = []
+      puanlar = []
+      for ogr in ogrenciler.values():
+        if d_adi in ogr.get("denemeler", {}):
+          kayit = ogr["denemeler"][d_adi]
+          if kayit.get("toplam_net") is not None:
+            netler.append(kayit["toplam_net"])
+          if kayit.get("puan") is not None:
+            puanlar.append(kayit["puan"])
+
+      k_dag = d_meta.get("kademe_dagilimi", {})
+      k_ozet = (
+          ", ".join(f"{k}: {v}" for k, v in sorted(k_dag.items()))
+          if k_dag
+          else "-"
+      )
+
+      deneme_ozet_rows.append({
+          "Deneme Adı": d_adi,
+          "Tarih": d_meta.get("tarih", "-"),
+          "Sınıflar": k_ozet,
+          "Kayıtlı Öğrenci": len(puanlar) if puanlar else len(netler),
+          "Ortalama Net": round(sum(netler) / len(netler), 2) if netler else None,
+          "Ortalama Puan": (
+              round(sum(puanlar) / len(puanlar), 2) if puanlar else None
+          ),
+          "Aktarım Zamanı": d_meta.get("aktarim_zamani", "-"),
+      })
+
+    st.dataframe(
+        pd.DataFrame(deneme_ozet_rows), use_container_width=True, hide_index=True
+    )
+
+    st.divider()
+    st.markdown("#### 🗑️ Deneme Kaydı Sil")
+    silinecek_deneme = st.selectbox(
+        "Silmek İstediğiniz Denemeyi Seçin",
+        list(denemeler.keys()),
+        key="silinecek_deneme_select",
+    )
+    sil_onay = st.checkbox(
+        f"**'{silinecek_deneme}'** denemesini arşivden ve tüm öğrencilerin"
+        " kayıtlarından kalıcı olarak silmeyi onaylıyorum.",
+        value=False,
+    )
+    if st.button("🗑️ Seçili Denemeyi Sil", type="secondary"):
+      if not sil_onay:
+        st.warning("Silme işleminden önce onay kutusunu işaretleyin.")
+      else:
+        db, silinen_sayi = deneme_sil(db, silinecek_deneme)
+        save_db(db)
+        st.success(
+            f"**'{silinecek_deneme}'** denemesi silindi ({silinen_sayi}"
+            " öğrenci kaydından kaldırıldı)."
+        )
+        st.rerun()
+
+    st.divider()
+    secilen_arsiv_deneme = st.selectbox(
+        "Deneme Bazında Tüm Öğrenci Sonuçlarını Gör",
+        list(denemeler.keys()),
+        key="arsiv_deneme_select",
+    )
+    if secilen_arsiv_deneme:
+      arsiv_kademe_sec = st.selectbox(
+          "Arşiv Listesi Kademe Filtresi",
+          ["Tümü", "5. Sınıf", "6. Sınıf", "7. Sınıf", "8. Sınıf"],
+          key="arsiv_kademe_select",
+      )
+      d_ogrenci_rows = []
+      for ogr in ogrenciler.values():
+        ogr_kademe = get_kademe(ogr["sinif"])
+        if arsiv_kademe_sec != "Tümü" and ogr_kademe != arsiv_kademe_sec:
+          continue
+        if secilen_arsiv_deneme in ogr.get("denemeler", {}):
+          d_veri = ogr["denemeler"][secilen_arsiv_deneme]
+          satir = {
+              "Kademe": ogr_kademe,
+              "Sınıf": ogr["sinif"],
+              "Okul No": (
+                  int(ogr["okul_no"])
+                  if str(ogr["okul_no"]).isdigit()
+                  else ogr["okul_no"]
+              ),
+              "Ad Soyad": ogr["ad_soyad"],
+              "Toplam D": d_veri.get("toplam_dogru"),
+              "Toplam Y": d_veri.get("toplam_yanlis"),
+              "Toplam Net": d_veri.get("toplam_net"),
+              "Puan": d_veri.get("puan"),
+          }
+          for ders_adi, d_detay in d_veri.get("dersler", {}).items():
+            satir[f"{ders_adi} Net"] = d_detay.get("Net")
+          d_ogrenci_rows.append(satir)
+
+      if d_ogrenci_rows:
+        df_d_ogr = pd.DataFrame(d_ogrenci_rows).sort_values(
+            by=["Sınıf", "Okul No"]
+        )
+        st.dataframe(df_d_ogr, use_container_width=True, hide_index=True)
+
+# =========================================================
+# SEKME 4: MANUEL ÖĞRENCİ EKLEME / GÜNCELLEME
+# =========================================================
+with tab_manuel:
+  st.subheader("Manuel Öğrenci Ekle veya Güncelle (5–8. Sınıf)")
+  with st.form("manuel_ogrenci_form"):
+    c1, c2, c3 = st.columns(3)
+    with c1:
+      m_sinif = st.text_input("Sınıf / Şube (Örn: 5-A, 6-B, 7-C, 8-A)")
+    with c2:
+      m_no = st.text_input("Okul No (Örn: 145)")
+    with c3:
+      m_ad = st.text_input("Ad Soyad")
+
+    kaydet_btn = st.form_submit_button("Öğrenciyi Kaydet")
+    if kaydet_btn:
+      s_norm = normalize_sinif(m_sinif)
+      no_norm = normalize_no(m_no)
+      ad_norm = " ".join(m_ad.split()).upper()
+
+      if not s_norm or not no_norm or not ad_norm:
+        st.error("Sınıf, Okul No ve Ad Soyad alanlarının tamamı doldurulmalıdır.")
+      else:
+        key = make_student_key(s_norm, no_norm)
+        kademe = get_kademe(s_norm)
+        if key in db["ogrenciler"]:
+          db["ogrenciler"][key]["ad_soyad"] = ad_norm
+          db["ogrenciler"][key]["kademe"] = kademe
+          mesaj = f"{s_norm} - {no_norm} kaydı güncellendi."
+        else:
+          db["ogrenciler"][key] = {
+              "sinif": s_norm,
+              "kademe": kademe,
+              "okul_no": no_norm,
+              "ad_soyad": ad_norm,
+              "olusturulma_tarihi": datetime.now().strftime("%Y-%m-%d %H:%M"),
+              "denemeler": {},
+          }
+          mesaj = f"{s_norm} - {no_norm} ({ad_norm}) yeni kayıt olarak eklendi."
+        save_db(db)
+        st.success(mesaj)
