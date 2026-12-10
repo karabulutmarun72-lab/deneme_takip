@@ -33,14 +33,12 @@ VARSAYILAN_EK_SUTUN_ADLARI = {
     "sutun_20": "Toplam Yanlış",
     "sutun_21": "Toplam Net",
     "sutun_22": "Puan",
-    "sutun_23": "Genel Sıra",
-    "sutun_24": "İl Sıra",
+    "sutun_23": "Sınıf Sıra",
+    "sutun_24": "Okul Sıra",
     "sutun_25": "İlçe Sıra",
-    "sutun_26": "Okul Sıra",
-    "sutun_27": "Sınıf Sıra",
+    "sutun_26": "İl Sıra",
+    "sutun_27": "Genel Sıra",
 }
-
-
 # ---------------------------------------------------------
 # VERİTABANI İŞLEMLERİ (Atomik JSON Kayıt & Okuma)
 # ---------------------------------------------------------
