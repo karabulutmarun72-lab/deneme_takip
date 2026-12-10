@@ -261,6 +261,15 @@ def parse_deneme_pdf_cached(file_bytes: bytes, file_name: str):
   return detected_exam_name, list(students_map.values())
 
 
+def benzersiz_deneme_adi_uret(base_name: str, mevcut_denemeler: dict) -> str:
+  if base_name not in mevcut_denemeler:
+    return base_name
+  sayac = 2
+  while f"{base_name} ({sayac})" in mevcut_denemeler:
+    sayac += 1
+  return f"{base_name} ({sayac})"
+
+
 # ---------------------------------------------------------
 # OTOMATİK ÖĞRENCİ OLUŞTURMA & DENEME AKTARMA MOTORU
 # ---------------------------------------------------------
@@ -270,9 +279,14 @@ def aktar_deneme_sonuclari(
     deneme_tarihi: str,
     parsed_rows: list[dict],
     mevcut_isim_guncelle: bool = False,
-) -> tuple[dict, dict]:
+    uzerine_yaz: bool = False,
+) -> tuple[dict, dict, str]:
   ogrenciler = db.setdefault("ogrenciler", {})
   denemeler = db.setdefault("denemeler", {})
+
+  kaydedilecek_ad = deneme_adi.strip()
+  if not uzerine_yaz and kaydedilecek_ad in denemeler:
+    kaydedilecek_ad = benzersiz_deneme_adi_uret(kaydedilecek_ad, denemeler)
 
   yeni_ogrenci_sayisi = 0
   mevcut_ogrenci_sayisi = 0
@@ -306,8 +320,8 @@ def aktar_deneme_sonuclari(
       if mevcut_isim_guncelle and ad_soyad:
         ogrenciler[key]["ad_soyad"] = ad_soyad
 
-    ogrenciler[key]["denemeler"][deneme_adi] = {
-        "deneme_adi": deneme_adi,
+    ogrenciler[key]["denemeler"][kaydedilecek_ad] = {
+        "deneme_adi": kaydedilecek_ad,
         "tarih": deneme_tarihi,
         "kayit_zamani": datetime.now().strftime("%Y-%m-%d %H:%M"),
         "toplam_dogru": row.get("toplam_dogru"),
@@ -321,7 +335,7 @@ def aktar_deneme_sonuclari(
     }
     aktarilan_sonuc_sayisi += 1
 
-  denemeler[deneme_adi] = {
+  denemeler[kaydedilecek_ad] = {
       "tarih": deneme_tarihi,
       "katilimci_sayisi": aktarilan_sonuc_sayisi,
       "aktarim_zamani": datetime.now().strftime("%Y-%m-%d %H:%M"),
@@ -334,7 +348,7 @@ def aktar_deneme_sonuclari(
       "hatali_sayisi": len(hatali_satirlar),
       "hatali_satirlar": hatali_satirlar,
   }
-  return db, ozet
+  return db, ozet, kaydedilecek_ad
 
 
 # ---------------------------------------------------------
@@ -342,8 +356,8 @@ def aktar_deneme_sonuclari(
 # ---------------------------------------------------------
 st.title("📊 Mehmet Akif İnan Ortaokulu — Deneme Takip Programı")
 st.caption(
-    "Her denemenin kaydını saklayan ve Sınıf + Okul No ile her öğrenciyi"
-    " tek tek inceleyebileceğiniz sistem"
+    "Her denemenin kaydını saklayan, mükerrer üzerine yazmaya karşı korumalı"
+    " ve her öğrenciyi ayrı ayrı inceleyebileceğiniz sistem"
 )
 
 db = load_db()
@@ -379,6 +393,18 @@ with tab_aktar:
     with col3:
       mevcut_isim_guncelle = st.checkbox(
           "Kayıtlı öğrenci adını PDF'ten güncelle", value=False
+      )
+
+    ayni_ad_var_mi = deneme_adi.strip() in db.get("denemeler", {})
+    uzerine_yaz_onay = False
+    if ayni_ad_var_mi and deneme_adi.strip():
+      st.warning(
+          f"**'{deneme_adi.strip()}'** adında bir deneme zaten kayıtlı. Eski"
+          " kaydın silinmemesi için varsayılan olarak **yeni adla (ör. `(2)`)**"
+          " kaydedilecektir; isterseniz aşağıdan üzerine yazmayı seçebilirsiniz."
+      )
+      uzerine_yaz_onay = st.checkbox(
+          "Mevcut aynı isimli denemenin üzerine yaz", value=False
       )
 
     if not parsed_rows:
@@ -433,18 +459,20 @@ with tab_aktar:
         if not deneme_adi.strip():
           st.warning("Lütfen geçerli bir deneme adı girin.")
         else:
-          db, ozet = aktar_deneme_sonuclari(
+          db, ozet, son_deneme_adi = aktar_deneme_sonuclari(
               db=db,
               deneme_adi=deneme_adi.strip(),
               deneme_tarihi=deneme_tarihi.strftime("%Y-%m-%d"),
               parsed_rows=parsed_rows,
               mevcut_isim_guncelle=mevcut_isim_guncelle,
+              uzerine_yaz=uzerine_yaz_onay,
           )
           save_db(db)
           st.success(
-              f"Aktarım tamamlandı! **{ozet['yeni_ogrenci']}** yeni öğrenci"
-              " kaydı oluşturuldu, "
-              f"**{ozet['mevcut_ogrenci']}** mevcut öğrenci eşleştirildi,"
+              f"**'{son_deneme_adi}'** olarak aktarım tamamlandı! Eski"
+              " denemeler korundu. "
+              f"**{ozet['yeni_ogrenci']}** yeni öğrenci kaydı oluşturuldu,"
+              f" **{ozet['mevcut_ogrenci']}** mevcut öğrenci eşleştirildi,"
               f" toplam **{ozet['toplam_aktarilan']}** sonuç kaydedildi."
           )
           st.rerun()
@@ -563,7 +591,6 @@ with tab_ogrenciler:
           st.markdown("#### Girdiği Tüm Denemelerin Tablosu")
           st.dataframe(df_gecmis, use_container_width=True, hide_index=True)
 
-          # Denemeler arası Net ve Puan gelişimi
           if len(df_gecmis) >= 1:
             g_col1, g_col2 = st.columns(2)
             with g_col1:
@@ -573,7 +600,6 @@ with tab_ogrenciler:
               st.markdown("**Denemelere Göre LGS Puanı**")
               st.line_chart(df_gecmis.set_index("Deneme Adı")["LGS Puanı"])
 
-          # Tek bir denemenin tüm alanlarını detaylı görme
           secilen_d_adi = st.selectbox(
               "Bu Öğrencinin Tek Bir Denemesini Detaylı Gör",
               list(ogr_denemeleri.keys()),
