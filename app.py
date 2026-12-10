@@ -134,14 +134,96 @@ def df_to_html_table(df: pd.DataFrame) -> str:
   )
 
 
-def yazdir_rapor_butonu_goster(rapor_icerik_html: str, anahtar_ek: str = ""):
-  """Seçili rapor HTML'ini temiz bir yazdırma penceresinde/iframe'de açıp yazdırır."""
-  encoded_html = html.escape(rapor_icerik_html, quote=True)
+def rapor_tam_belge_olustur(icerik_html: str) -> str:
+  return (
+      "<!DOCTYPE html>"
+      '<html lang="tr">'
+      "<head>"
+      '<meta charset="utf-8">'
+      "<title>Deneme Raporu</title>"
+      "<style>"
+      "@page { size: A4 portrait; margin: 12mm; }"
+      "body { font-family: Arial, sans-serif; color: #111827; background:"
+      " #ffffff; margin: 0; padding: 0; }"
+      ".yazdir-baslik-satiri { display: flex; justify-content:"
+      " space-between; align-items: baseline; border-bottom: 2px solid"
+      " #1f2937; padding-bottom: 8px; margin-bottom: 14px; }"
+      ".yazdir-baslik-satiri h3 { margin: 0 0 4px 0; font-size: 18px; }"
+      ".yazdir-ozet-grid { display: grid; grid-template-columns:"
+      " repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; margin: 12px 0 16px"
+      " 0; }"
+      ".yazdir-kart { border: 1px solid #d1d5db; border-radius: 8px; padding:"
+      " 10px 12px; background-color: #f9fafb; }"
+      ".yazdir-kart-baslik { font-size: 11px; color: #4b5563; margin-bottom:"
+      " 4px; }"
+      ".yazdir-kart-deger { font-size: 16px; font-weight: 700; color:"
+      " #111827; }"
+      "h4 { margin: 14px 0 6px 0; font-size: 14px; }"
+      ".yazdir-tablo { width: 100%; border-collapse: collapse; margin-top:"
+      " 6px; margin-bottom: 14px; font-size: 11px; }"
+      ".yazdir-tablo th, .yazdir-tablo td { border: 1px solid #d1d5db;"
+      " padding: 5px 6px; text-align: left; word-break: break-word; }"
+      ".yazdir-tablo th { background-color: #f3f4f6; font-weight: 600; }"
+      "</style>"
+      "</head>"
+      "<body>"
+      f"{icerik_html}"
+      "</body>"
+      "</html>"
+  )
+
+
+def yazdir_rapor_butonu_goster(
+    rapor_icerik_html: str | None = None, anahtar_ek: str = ""
+):
+  """
+    rapor_icerik_html verilirse seçili raporu temiz bir iframe üzerinden yazdırır ve HTML olarak indirir.
+    rapor_icerik_html None ise üst çubukta sayfa yazdırma tetikleyicisi gösterir.
+    """
   st.markdown('<div class="no-print">', unsafe_allow_html=True)
-  components.html(
-      f"""
-        <div style="display:flex; justify-content:flex-end; align-items:center; margin: 4px 0;">
-            <button id="btn_{anahtar_ek}" type="button" style="
+  if not rapor_icerik_html:
+    components.html(
+        f"""
+            <div style="display:flex; justify-content:flex-end; align-items:center;">
+                <button id="top_print_{anahtar_ek}" type="button" style="
+                    background-color:#2563eb;
+                    color:#ffffff;
+                    border:none;
+                    border-radius:8px;
+                    padding:8px 14px;
+                    font-size:13px;
+                    font-weight:600;
+                    cursor:pointer;
+                ">🖨️ Raporu Yazdır / PDF Kaydet</button>
+            </div>
+            <script>
+            (function() {{
+                const btn = document.getElementById("top_print_{anahtar_ek}");
+                if (!btn) return;
+                btn.addEventListener("click", function() {{
+                    try {{
+                        window.parent.focus();
+                        window.parent.print();
+                    }} catch (e) {{
+                        window.print();
+                    }}
+                }});
+            }})();
+            </script>
+            """,
+        height=44,
+    )
+    st.markdown("</div>", unsafe_allow_html=True)
+    return
+
+  tam_belge = rapor_tam_belge_olustur(rapor_icerik_html)
+  encoded_doc = json.dumps(tam_belge)
+
+  col_btn, col_dl = st.columns([1, 1])
+  with col_btn:
+    components.html(
+        f"""
+            <button id="print_{anahtar_ek}" type="button" style="
                 background-color:#2563eb;
                 color:#ffffff;
                 border:none;
@@ -150,90 +232,14 @@ def yazdir_rapor_butonu_goster(rapor_icerik_html: str, anahtar_ek: str = ""):
                 font-size:14px;
                 font-weight:600;
                 cursor:pointer;
+                width:100%;
             ">🖨️ Raporu Yazdır / PDF Kaydet</button>
-        </div>
-        <script>
-        (function() {{
-            const btn = document.getElementById("btn_{anahtar_ek}");
-            if (!btn) return;
-            btn.addEventListener("click", function() {{
-                const txt = document.createElement("textarea");
-                txt.innerHTML = "{encoded_html}";
-                const decodedHtml = txt.value;
-
-                const fullDoc = `<!DOCTYPE html>
-<html lang="tr">
-<head>
-<meta charset="utf-8">
-<title>Deneme Raporu</title>
-<style>
-  @page {{ size: A4 portrait; margin: 12mm; }}
-  body {{
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    color: #111827;
-    background: #ffffff;
-    margin: 0;
-    padding: 0;
-  }}
-  .yazdir-baslik-satiri {{
-    display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    border-bottom: 2px solid #1f2937;
-    padding-bottom: 8px;
-    margin-bottom: 14px;
-  }}
-  .yazdir-baslik-satiri h3 {{ margin: 0 0 4px 0; font-size: 18px; }}
-  .yazdir-ozet-grid {{
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-    gap: 10px;
-    margin: 12px 0 16px 0;
-  }}
-  .yazdir-kart {{
-    border: 1px solid #d1d5db;
-    border-radius: 8px;
-    padding: 10px 12px;
-    background-color: #f9fafb;
-  }}
-  .yazdir-kart-baslik {{ font-size: 11px; color: #4b5563; margin-bottom: 4px; }}
-  .yazdir-kart-deger {{ font-size: 16px; font-weight: 700; color: #111827; }}
-  h4 {{ margin: 14px 0 6px 0; font-size: 14px; }}
-  .yazdir-tablo {{
-    width: 100%;
-    border-collapse: collapse;
-    margin-top: 6px;
-    margin-bottom: 14px;
-    font-size: 11px;
-  }}
-  .yazdir-tablo th, .yazdir-tablo td {{
-    border: 1px solid #d1d5db;
-    padding: 5px 6px;
-    text-align: left;
-    word-break: break-word;
-  }}
-  .yazdir-tablo th {{ background-color: #f3f4f6; font-weight: 600; }}
-</style>
-</head>
-<body>
-${{decodedHtml}}
-<script>
-  window.onload = function() {{
-    setTimeout(function() {{
-      window.focus();
-      window.print();
-    }}, 200);
-  }};
-</script>
-</body>
-</html>`;
-
-                const printWin = window.open("", "_blank", "width=960,height=720");
-                if (printWin && printWin.document) {{
-                    printWin.document.open();
-                    printWin.document.write(fullDoc);
-                    printWin.document.close();
-                }} else {{
+            <script>
+            (function() {{
+                const btn = document.getElementById("print_{anahtar_ek}");
+                if (!btn) return;
+                btn.addEventListener("click", function() {{
+                    const docHtml = {encoded_doc};
                     const iframe = document.createElement("iframe");
                     iframe.style.position = "fixed";
                     iframe.style.right = "0";
@@ -244,20 +250,29 @@ ${{decodedHtml}}
                     document.body.appendChild(iframe);
                     const idoc = iframe.contentWindow.document;
                     idoc.open();
-                    idoc.write(fullDoc);
+                    idoc.write(docHtml);
                     idoc.close();
                     setTimeout(function() {{
                         iframe.contentWindow.focus();
                         iframe.contentWindow.print();
                         setTimeout(function() {{ iframe.remove(); }}, 1000);
                     }}, 250);
-                }}
-            }});
-        }})();
-        </script>
-        """,
-      height=54,
-  )
+                }});
+            }})();
+            </script>
+            """,
+        height=48,
+    )
+
+  with col_dl:
+    st.download_button(
+        label="📄 Yazdırılabilir HTML Rapor İndir",
+        data=tam_belge.encode("utf-8"),
+        file_name=f"deneme_raporu_{anahtar_ek}.html",
+        mime="text/html",
+        key=f"dl_{anahtar_ek}",
+        use_container_width=True,
+    )
   st.markdown("</div>", unsafe_allow_html=True)
 
 
@@ -1214,11 +1229,16 @@ with tab_raporlar:
         "Rapor oluşturmak için en az bir öğrenci ve deneme kaydı bulunmalıdır."
     )
   else:
-    rapor_turu = st.radio(
-        "Rapor Türü Seçin",
-        ["👤 Bireysel Öğrenci Raporu", "🏫 Sınıf / Şube Bazlı Rapor"],
-        horizontal=True,
-    )
+    r_top1, r_top2 = st.columns([3, 1])
+    with r_top1:
+      rapor_turu = st.radio(
+          "Rapor Türü Seçin",
+          ["👤 Bireysel Öğrenci Raporu", "🏫 Sınıf / Şube Bazlı Rapor"],
+          horizontal=True,
+      )
+    with r_top2:
+      yazdir_rapor_butonu_goster(None, "rapor_ust")
+
     st.divider()
 
     # -----------------------------------------------------
@@ -1407,7 +1427,7 @@ with tab_raporlar:
             + "<h4>Tüm Denemeler Bireysel Rapor Tablosu</h4>"
             + df_to_html_table(df_bireysel_tablo)
         )
-        yazdir_rapor_butonu_goster(bireysel_html, "bireysel_rapor")
+        yazdir_rapor_butonu_goster(bireysel_html, "bireysel_alt")
 
     # -----------------------------------------------------
     # B) SINIF / ŞUBE BAZLI RAPOR
@@ -1543,7 +1563,7 @@ with tab_raporlar:
             + "<h4>Sınıf / Grup Öğrenci Rapor Tablosu</h4>"
             + df_to_html_table(df_sinif)
         )
-        yazdir_rapor_butonu_goster(sinif_html, "sinif_rapor")
+        yazdir_rapor_butonu_goster(sinif_html, "sinif_alt")
 
 # =========================================================
 # SEKME 5: MANUEL ÖĞRENCİ EKLEME / GÜNCELLEME
