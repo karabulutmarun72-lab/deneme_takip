@@ -13,7 +13,19 @@ st.set_page_config(
     page_icon="📊",
     layout="wide",
 )
-
+st.markdown(
+    """
+    <style>
+    [data-testid="stStatusWidget"],
+    .stDeployButton,
+    #MainMenu {
+        display: none !important;
+        visibility: hidden !important;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
 DB_PATH = "deneme_veritabani.json"
 
 VARSAYILAN_EK_SUTUN_ADLARI = {
