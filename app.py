@@ -16,6 +16,18 @@ st.set_page_config(
 
 DB_PATH = "deneme_veritabani.json"
 
+VARSAYILAN_EK_SUTUN_ADLARI = {
+    "sutun_19": "Toplam Doğru",
+    "sutun_20": "Toplam Yanlış",
+    "sutun_21": "Toplam Net",
+    "sutun_22": "LGS Puanı",
+    "sutun_23": "Genel Sıra",
+    "sutun_24": "İl Sıra",
+    "sutun_25": "İlçe Sıra",
+    "sutun_26": "Okul Sıra",
+    "sutun_27": "Sınıf Sıra",
+}
+
 
 # ---------------------------------------------------------
 # VERİTABANI İŞLEMLERİ (Atomik JSON Kayıt & Okuma)
@@ -89,7 +101,64 @@ def tr_to_float(val_str: str):
     return None
 
 
-def extract_tum_degerler(nums_raw: list[str]) -> dict:
+def guzel_sutun_adi(ham_anahtar: str) -> str:
+  """Eski kayıtlardaki 'sutun_19' gibi anahtarları da okunabilir Türkçe adlara çevirir."""
+  if ham_anahtar in VARSAYILAN_EK_SUTUN_ADLARI:
+    return VARSAYILAN_EK_SUTUN_ADLARI[ham_anahtar]
+  return ham_anahtar
+
+
+def detect_header_labels(full_lines: list[str]) -> list[str]:
+  """PDF başlık satırlarından 18 ders sütunu sonrası kalan sütun başlıklarını yakalamaya çalışır."""
+  header_candidates = []
+  for idx, line in enumerate(full_lines[:25]):
+    upper = line.upper()
+    if any(
+        k in upper
+        for k in [
+            "PUAN",
+            "GENEL",
+            "İLÇE",
+            "OKUL",
+            "SINIF",
+            "TOPLAM",
+            "SIRA",
+            "DERECE",
+        ]
+    ):
+      if not re.match(r"^\d+\s", line):
+        header_candidates.append(line)
+
+  if not header_candidates:
+    return []
+
+  birlesik_baslik = " ".join(header_candidates).upper()
+  bilinen_etiketler = [
+      ("TOPLAM DOĞRU", r"TOPLAM\s*(?:DOĞRU|D)\b"),
+      ("TOPLAM YANLIŞ", r"TOPLAM\s*(?:YANLIŞ|Y)\b"),
+      ("TOPLAM NET", r"TOPLAM\s*NET\b"),
+      ("LGS PUANI", r"(?:LGS\s*)?PUAN(?:I)?\b"),
+      ("GENEL SIRA", r"GENEL\s*(?:SIRA|DERECE)?\b"),
+      ("İL SIRA", r"\bİL\s*(?:SIRA|DERECE)?\b"),
+      ("İLÇE SIRA", r"İLÇE\s*(?:SIRA|DERECE)?\b"),
+      ("OKUL SIRA", r"OKUL\s*(?:SIRA|DERECE)?\b"),
+      ("SINIF SIRA", r"SINIF\s*(?:SIRA|DERECE)?\b"),
+      ("YÜZDELİK DİLİM", r"YÜZDELİK(?:\s*DİLİM)?\b"),
+  ]
+
+  bulunanlar = []
+  for okunur_ad, desen in bilinen_etiketler:
+    m = re.search(desen, birlesik_baslik)
+    if m:
+      bulunanlar.append((m.start(), okunur_ad))
+
+  bulunanlar.sort(key=lambda x: x[0])
+  return [ad.title() for _, ad in bulunanlar]
+
+
+def extract_tum_degerler(
+    nums_raw: list[str], detected_headers: list[str] = None
+) -> dict:
   ders_adlari = [
       "Türkçe",
       "İnkılap Tarihi",
@@ -175,11 +244,34 @@ def extract_tum_degerler(nums_raw: list[str]) -> dict:
       else None
   )
 
+  # 18 ders sütunu sonrası kalan sütunları gerçek isimleriyle eşleştir
+  kalan_basliklar = [
+      h
+      for h in (detected_headers or [])
+      if h.upper() not in {"TOPLAM NET", "LGS PUANI", "PUANI"}
+  ]
+
   diger_sayilar = {}
+  kalan_sayac = 0
   for idx, raw in enumerate(nums_raw):
     if idx not in used_indices:
       val = tr_to_float(raw)
-      diger_sayilar[f"sutun_{idx + 1}"] = val if val is not None else raw
+      if val is not None and val.is_integer():
+        val = int(val)
+
+      varsayilan_key = f"sutun_{idx + 1}"
+      if varsayilan_key in VARSAYILAN_EK_SUTUN_ADLARI:
+        etiket = VARSAYILAN_EK_SUTUN_ADLARI[varsayilan_key]
+      elif kalan_sayac < len(kalan_basliklar):
+        etiket = kalan_basliklar[kalan_sayac]
+      else:
+        etiket = f"Ek Sütun {idx + 1}"
+
+      if etiket in diger_sayilar:
+        etiket = f"{etiket} ({idx + 1})"
+
+      diger_sayilar[etiket] = val if val is not None else raw
+      kalan_sayac += 1
 
   return {
       "toplam_dogru": toplam_dogru,
@@ -215,12 +307,17 @@ def parse_deneme_pdf_cached(file_bytes: bytes, file_name: str):
           or "DENEME" in line.upper()
           or "SINAV" in line.upper()
       ):
-        if len(line) < 80 and not re.match(r"^\d+\s", line):
+        if (
+            len(line) < 80
+            and not re.match(r"^\d+\s", line)
+            and "İL İLÇE OKUL" not in line.upper()
+        ):
           detected_exam_name = line
 
   if not detected_exam_name:
     detected_exam_name = os.path.splitext(file_name)[0]
 
+  detected_headers = detect_header_labels(full_lines)
   students_map = {}
 
   pattern_1 = re.compile(
@@ -253,7 +350,7 @@ def parse_deneme_pdf_cached(file_bytes: bytes, file_name: str):
     if len(nums_raw) < 2:
       continue
 
-    degerler = extract_tum_degerler(nums_raw)
+    degerler = extract_tum_degerler(nums_raw, detected_headers)
     key = make_student_key(sinif, okul_no)
 
     kayit = {
@@ -600,7 +697,7 @@ with tab_ogrenciler:
               satir[f"{ders_adi} %"] = d_detay.get("Basari_Yuzde")
 
             for ek_k, ek_v in d_veri.get("ek_degerler", {}).items():
-              satir[f"Ek ({ek_k})"] = ek_v
+              satir[guzel_sutun_adi(ek_k)] = ek_v
 
             gecmis_rows.append(satir)
 
@@ -659,9 +756,10 @@ with tab_ogrenciler:
             ek_degerler = d_detay_veri.get("ek_degerler", {})
             if ek_degerler:
               ek_rows = [
-                  {"Alan / Sütun": k, "Değer": v} for k, v in ek_degerler.items()
+                  {"Sıralama / Alan": guzel_sutun_adi(k), "Değer": v}
+                  for k, v in ek_degerler.items()
               ]
-              st.markdown("**Diğer Sayısal / Sütun Değerleri**")
+              st.markdown("**Sıralama ve Toplam Değerleri**")
               st.dataframe(
                   pd.DataFrame(ek_rows), use_container_width=True, hide_index=True
               )
