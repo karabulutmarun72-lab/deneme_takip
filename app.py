@@ -1,9 +1,11 @@
 import io
 import json
 import os
+import re
 from datetime import date, datetime
 import pandas as pd
 import streamlit as st
+from pypdf import PdfReader
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
@@ -30,6 +32,15 @@ DERSLER = [
     "Din Kültürü",
     "Yabancı Dil",
 ]
+
+KOD_ESLESME = {
+    "TR": "Türkçe",
+    "MAT": "Matematik",
+    "FEN": "Fen Bilimleri",
+    "INK": "T.C. İnkılap",
+    "DIN": "Din Kültürü",
+    "ING": "Yabancı Dil",
+}
 
 
 # ---------------------------------------------------------
@@ -373,6 +384,47 @@ def df_to_excel_bytes(df: pd.DataFrame, sayfa_adi: str = "Rapor") -> bytes:
 
 
 # ---------------------------------------------------------
+# PDF'TEN TOPLU KAYIT AYRIŞTIRMA
+# ---------------------------------------------------------
+def pdf_satirlarini_ayristir(yuklenen_pdf) -> list[dict]:
+    """Metin tabanlı PDF satırlarını ayrıştırır.
+    Örnek satır: 8A-101 | Ahmet Yılmaz | 8-A | TR:16/3 MAT:14/4 FEN:17/2 INK:9/1 DIN:9/0 ING:8/2
+    """
+    okuyucu = PdfReader(yuklenen_pdf)
+    satirlar = []
+
+    for sayfa in okuyucu.pages:
+        metin = sayfa.extract_text() or ""
+        for ham_satir in metin.splitlines():
+            satir = ham_satir.strip()
+            if not satir or "|" not in satir:
+                continue
+
+            parcalar = [p.strip() for p in satir.split("|")]
+            if len(parcalar) < 4:
+                continue
+
+            ogr_id, ad_soyad, sinif = parcalar[0], parcalar[1], parcalar[2]
+            ders_metni = " ".join(parcalar[3:])
+
+            kayit = {
+                "ogrenci_id": ogr_id,
+                "ad_soyad": ad_soyad,
+                "sinif": sinif,
+                "hedef_net": 65.0,
+                "ogretmen_notu": "",
+            }
+            for kod, ders_adi in KOD_ESLESME.items():
+                eslesme = re.search(rf"{kod}\s*:\s*(\d+)\s*/\s*(\d+)", ders_metni, re.IGNORECASE)
+                kayit[f"{ders_adi}_D"] = int(eslesme.group(1)) if eslesme else 0
+                kayit[f"{ders_adi}_Y"] = int(eslesme.group(2)) if eslesme else 0
+
+            satirlar.append(kayit)
+
+    return satirlar
+
+
+# ---------------------------------------------------------
 # TOPLU EXCEL / CSV ŞABLON ÜRETİMİ
 # ---------------------------------------------------------
 def sablon_excel_uret() -> bytes:
@@ -423,7 +475,7 @@ sekme_izleme, sekme_sinif, sekme_kayit, sekme_toplu = st.tabs(
         "👤 Öğrenci Gelişim Kartı & PDF",
         "🏫 Sınıf & Toplu Raporlar",
         "➕ Tekli Kayıt Ekle",
-        "📥 Excel / CSV Toplu Aktarım",
+        "📥 Excel / CSV / PDF Toplu Aktarım",
     ]
 )
 
@@ -685,16 +737,16 @@ with sekme_kayit:
                             st.rerun()
 
 # ---------------------------------------------------------
-# 4. SEKME: EXCEL / CSV TOPLU AKTARIM
+# 4. SEKME: EXCEL / CSV / PDF TOPLU AKTARIM
 # ---------------------------------------------------------
 with sekme_toplu:
     if not yetkili_mi:
-        st.warning("Toplu Excel/CSV yüklemesi için sol menüden yönetici parolasını girin.")
+        st.warning("Toplu Excel/CSV/PDF yüklemesi için sol menüden yönetici parolasını girin.")
     else:
-        st.subheader("Toplu Deneme Sonucu Yükleme (Excel / CSV)")
+        st.subheader("Toplu Deneme Sonucu Yükleme (Excel / CSV / Metin Tabanlı PDF)")
         st.markdown(
-            "Optik okuyucu çıktınızı aşağıdaki şablon formatına uygun hale getirip tek seferde tüm sınıfı sisteme ekleyebilirsiniz. "
-            "Sistemde henüz kayıtlı olmayan öğrenciler otomatik olarak oluşturulur."
+            "Excel/CSV şablonuyla veya metin tabanlı PDF satırlarıyla (`8A-101 | Ad Soyad | 8-A | TR:16/3 MAT:14/4 ...`) "
+            "tüm sınıfı tek seferde aktarabilirsin. Sistemde olmayan öğrenciler otomatik oluşturulur."
         )
 
         st.download_button(
@@ -708,68 +760,78 @@ with sekme_toplu:
         c_t1, c_t2 = st.columns(2)
         toplu_deneme_adi = c_t1.text_input("Yüklenecek Deneme Adı", placeholder="Örn: Kasım Kurumsal Deneme - 2")
         toplu_tarih = c_t2.date_input("Sınav Tarihi ", value=date.today())
-        yuklenen_dosya = st.file_uploader("Excel (.xlsx) veya CSV (.csv) Dosyasını Seçin", type=["xlsx", "csv"])
+        yuklenen_dosya = st.file_uploader(
+            "Excel (.xlsx), CSV (.csv) veya PDF (.pdf) Dosyasını Seçin",
+            type=["xlsx", "csv", "pdf"],
+        )
 
         if yuklenen_dosya is not None:
             try:
-                if yuklenen_dosya.name.endswith(".csv"):
+                dosya_adi = yuklenen_dosya.name.lower()
+                if dosya_adi.endswith(".csv"):
                     df_yukle = pd.read_csv(yuklenen_dosya)
+                elif dosya_adi.endswith(".pdf"):
+                    ayristirilan = pdf_satirlarini_ayristir(yuklenen_dosya)
+                    df_yukle = pd.DataFrame(ayristirilan)
                 else:
                     df_yukle = pd.read_excel(yuklenen_dosya)
 
-                st.write("**Dosya Önizlemesi:**")
-                st.dataframe(df_yukle.head(10), use_container_width=True)
+                if df_yukle.empty:
+                    st.warning("Dosyadan aktarılabilir satır okunamadı; PDF formatını veya sütun başlıklarını kontrol edin.")
+                else:
+                    st.write("**Dosya Önizlemesi:**")
+                    st.dataframe(df_yukle.head(15), use_container_width=True)
 
-                if st.button("Tüm Kayıtları Sisteme Aktar"):
-                    if not toplu_deneme_adi.strip():
-                        st.error("Lütfen deneme adını girin.")
-                    else:
-                        mevcut_idler = {o["ogrenci_id"] for o in veri["ogrenciler"]}
-                        eklenen_sayisi = 0
+                    if st.button("Tüm Kayıtları Sisteme Aktar"):
+                        if not toplu_deneme_adi.strip():
+                            st.error("Lütfen deneme adını girin.")
+                        else:
+                            mevcut_idler = {o["ogrenci_id"] for o in veri["ogrenciler"]}
+                            eklenen_sayisi = 0
 
-                        for idx, satir in df_yukle.iterrows():
-                            o_id = str(satir["ogrenci_id"]).strip()
-                            if not o_id or o_id == "nan":
-                                continue
+                            for idx, satir in df_yukle.iterrows():
+                                o_id = str(satir["ogrenci_id"]).strip()
+                                if not o_id or o_id == "nan":
+                                    continue
 
-                            if o_id not in mevcut_idler:
-                                veri["ogrenciler"].append(
+                                if o_id not in mevcut_idler:
+                                    veri["ogrenciler"].append(
+                                        {
+                                            "ogrenci_id": o_id,
+                                            "ad_soyad": str(satir.get("ad_soyad", f"Öğrenci {o_id}")).strip(),
+                                            "sinif": str(satir.get("sinif", "8-A")).strip(),
+                                            "hedef_net": float(satir.get("hedef_net", 65.0) or 65.0),
+                                        }
+                                    )
+                                    mevcut_idler.add(o_id)
+
+                                ders_sonuclari = {}
+                                toplam_net = 0.0
+                                for ders in DERSLER:
+                                    d_val = int(satir.get(f"{ders}_D", 0) or 0)
+                                    y_val = int(satir.get(f"{ders}_Y", 0) or 0)
+                                    net = net_hesapla(d_val, y_val)
+                                    ders_sonuclari[ders] = {"D": d_val, "Y": y_val, "Net": net}
+                                    toplam_net += net
+
+                                not_metni = str(satir.get("ogretmen_notu", "")).strip()
+                                if not_metni == "nan":
+                                    not_metni = ""
+
+                                veri["denemeler"].append(
                                     {
+                                        "kayit_id": f"DNM-{datetime.now().strftime('%Y%m%d%H%M%S')}-{idx}",
                                         "ogrenci_id": o_id,
-                                        "ad_soyad": str(satir.get("ad_soyad", f"Öğrenci {o_id}")).strip(),
-                                        "sinif": str(satir.get("sinif", "8-A")).strip(),
-                                        "hedef_net": float(satir.get("hedef_net", 65.0) or 65.0),
+                                        "deneme_adi": toplu_deneme_adi.strip(),
+                                        "tarih": str(toplu_tarih),
+                                        "dersler": ders_sonuclari,
+                                        "toplam_net": round(toplam_net, 2),
+                                        "ogretmen_notu": not_metni,
                                     }
                                 )
-                                mevcut_idler.add(o_id)
+                                eklenen_sayisi += 1
 
-                            ders_sonuclari = {}
-                            toplam_net = 0.0
-                            for ders in DERSLER:
-                                d_val = int(satir.get(f"{ders}_D", 0) or 0)
-                                y_val = int(satir.get(f"{ders}_Y", 0) or 0)
-                                net = net_hesapla(d_val, y_val)
-                                ders_sonuclari[ders] = {"D": d_val, "Y": y_val, "Net": net}
-                                toplam_net += net
-
-                            not_metni = str(satir.get("ogretmen_notu", "")).strip()
-                            if not_metni == "nan":
-                                not_metni = ""
-
-                            veri["denemeler"].append(
-                                {
-                                    "kayit_id": f"DNM-{datetime.now().strftime('%Y%m%d%H%M%S')}-{idx}",
-                                    "ogrenci_id": o_id,
-                                    "deneme_adi": toplu_deneme_adi.strip(),
-                                    "tarih": str(toplu_tarih),
-                                    "dersler": ders_sonuclari,
-                                    "toplam_net": round(toplam_net, 2),
-                                    "ogretmen_notu": not_metni,
-                                }
-                            )
-                            eklenen_sayisi += 1
-
-                        veri_kaydet(veri)
-                        st.success(f"{eklenen_sayisi} öğrencinin '{toplu_deneme_adi}' sonucu başarıyla aktarıldı!")
+                            veri_kaydet(veri)
+                            st.success(f"{eklenen_sayisi} öğrencinin '{toplu_deneme_adi}' sonucu başarıyla aktarıldı!")
             except Exception as hata:
                 st.error(f"Dosya okunurken bir hata oluştu: {hata}")
