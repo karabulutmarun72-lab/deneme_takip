@@ -1,4 +1,5 @@
 from datetime import datetime
+import html
 import io
 import json
 import os
@@ -26,66 +27,6 @@ st.markdown(
         visibility: hidden !important;
     }
 
-    .yazdir-kutu {
-        border: 1px solid #d0d7de;
-        border-radius: 10px;
-        padding: 18px 22px;
-        background-color: #ffffff;
-        color: #111827;
-        margin-top: 12px;
-        margin-bottom: 16px;
-    }
-    .yazdir-kutu h2, .yazdir-kutu h3, .yazdir-kutu h4 {
-        color: #111827;
-        margin-top: 0.4rem;
-    }
-    .yazdir-baslik-satiri {
-        display: flex;
-        justify-content: space-between;
-        align-items: baseline;
-        border-bottom: 2px solid #1f2937;
-        padding-bottom: 8px;
-        margin-bottom: 14px;
-    }
-    .yazdir-ozet-grid {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-        gap: 10px;
-        margin: 12px 0 16px 0;
-    }
-    .yazdir-kart {
-        border: 1px solid #e5e7eb;
-        border-radius: 8px;
-        padding: 10px 12px;
-        background-color: #f9fafb;
-    }
-    .yazdir-kart-baslik {
-        font-size: 12px;
-        color: #4b5563;
-        margin-bottom: 4px;
-    }
-    .yazdir-kart-deger {
-        font-size: 18px;
-        font-weight: 700;
-        color: #111827;
-    }
-    .yazdir-tablo {
-        width: 100%;
-        border-collapse: collapse;
-        margin-top: 8px;
-        margin-bottom: 16px;
-        font-size: 13px;
-    }
-    .yazdir-tablo th, .yazdir-tablo td {
-        border: 1px solid #d1d5db;
-        padding: 6px 8px;
-        text-align: left;
-    }
-    .yazdir-tablo th {
-        background-color: #f3f4f6;
-        font-weight: 600;
-    }
-
     @media print {
         [data-testid="stSidebar"],
         [data-testid="stHeader"],
@@ -110,12 +51,6 @@ st.markdown(
             padding: 0 !important;
             margin: 0 !important;
             max-width: 100% !important;
-        }
-        .yazdir-kutu {
-            border: none !important;
-            padding: 0 !important;
-            margin: 0 !important;
-            box-shadow: none !important;
         }
     }
     </style>
@@ -178,39 +113,18 @@ DERS_LISTESI = [
 # ---------------------------------------------------------
 # YAZDIRMA YARDIMCI FONKSİYONLARI
 # ---------------------------------------------------------
-def yazdir_butonu_goster(anahtar_ek: str = ""):
-  st.markdown('<div class="no-print">', unsafe_allow_html=True)
-  if st.button(
-      "🖨️ Raporu Yazdır / PDF Kaydet",
-      key=f"btn_yazdir_{anahtar_ek}",
-      use_container_width=False,
-  ):
-    components.html(
-        """
-            <script>
-            setTimeout(function() {
-                try {
-                    window.parent.focus();
-                    window.parent.print();
-                } catch (e) {
-                    window.print();
-                }
-            }, 150);
-            </script>
-            """,
-        height=0,
-    )
-  st.markdown("</div>", unsafe_allow_html=True)
-
-
 def df_to_html_table(df: pd.DataFrame) -> str:
   if df is None or df.empty:
     return "<p>Kayıt bulunamadı.</p>"
   temiz_df = df.fillna("-")
-  headers = "".join(f"<th>{col}</th>" for col in temiz_df.columns)
+  headers = "".join(
+      f"<th>{html.escape(str(col))}</th>" for col in temiz_df.columns
+  )
   rows_html = []
   for _, row in temiz_df.iterrows():
-    cells = "".join(f"<td>{row[col]}</td>" for col in temiz_df.columns)
+    cells = "".join(
+        f"<td>{html.escape(str(row[col]))}</td>" for col in temiz_df.columns
+    )
     rows_html.append(f"<tr>{cells}</tr>")
   return (
       '<table class="yazdir-tablo">'
@@ -218,6 +132,133 @@ def df_to_html_table(df: pd.DataFrame) -> str:
       f"<tbody>{''.join(rows_html)}</tbody>"
       "</table>"
   )
+
+
+def yazdir_rapor_butonu_goster(rapor_icerik_html: str, anahtar_ek: str = ""):
+  """Seçili rapor HTML'ini temiz bir yazdırma penceresinde/iframe'de açıp yazdırır."""
+  encoded_html = html.escape(rapor_icerik_html, quote=True)
+  st.markdown('<div class="no-print">', unsafe_allow_html=True)
+  components.html(
+      f"""
+        <div style="display:flex; justify-content:flex-end; align-items:center; margin: 4px 0;">
+            <button id="btn_{anahtar_ek}" type="button" style="
+                background-color:#2563eb;
+                color:#ffffff;
+                border:none;
+                border-radius:8px;
+                padding:8px 16px;
+                font-size:14px;
+                font-weight:600;
+                cursor:pointer;
+            ">🖨️ Raporu Yazdır / PDF Kaydet</button>
+        </div>
+        <script>
+        (function() {{
+            const btn = document.getElementById("btn_{anahtar_ek}");
+            if (!btn) return;
+            btn.addEventListener("click", function() {{
+                const txt = document.createElement("textarea");
+                txt.innerHTML = "{encoded_html}";
+                const decodedHtml = txt.value;
+
+                const fullDoc = `<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>Deneme Raporu</title>
+<style>
+  @page {{ size: A4 portrait; margin: 12mm; }}
+  body {{
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    color: #111827;
+    background: #ffffff;
+    margin: 0;
+    padding: 0;
+  }}
+  .yazdir-baslik-satiri {{
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    border-bottom: 2px solid #1f2937;
+    padding-bottom: 8px;
+    margin-bottom: 14px;
+  }}
+  .yazdir-baslik-satiri h3 {{ margin: 0 0 4px 0; font-size: 18px; }}
+  .yazdir-ozet-grid {{
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+    gap: 10px;
+    margin: 12px 0 16px 0;
+  }}
+  .yazdir-kart {{
+    border: 1px solid #d1d5db;
+    border-radius: 8px;
+    padding: 10px 12px;
+    background-color: #f9fafb;
+  }}
+  .yazdir-kart-baslik {{ font-size: 11px; color: #4b5563; margin-bottom: 4px; }}
+  .yazdir-kart-deger {{ font-size: 16px; font-weight: 700; color: #111827; }}
+  h4 {{ margin: 14px 0 6px 0; font-size: 14px; }}
+  .yazdir-tablo {{
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 6px;
+    margin-bottom: 14px;
+    font-size: 11px;
+  }}
+  .yazdir-tablo th, .yazdir-tablo td {{
+    border: 1px solid #d1d5db;
+    padding: 5px 6px;
+    text-align: left;
+    word-break: break-word;
+  }}
+  .yazdir-tablo th {{ background-color: #f3f4f6; font-weight: 600; }}
+</style>
+</head>
+<body>
+${{decodedHtml}}
+<script>
+  window.onload = function() {{
+    setTimeout(function() {{
+      window.focus();
+      window.print();
+    }}, 200);
+  }};
+</script>
+</body>
+</html>`;
+
+                const printWin = window.open("", "_blank", "width=960,height=720");
+                if (printWin && printWin.document) {{
+                    printWin.document.open();
+                    printWin.document.write(fullDoc);
+                    printWin.document.close();
+                }} else {{
+                    const iframe = document.createElement("iframe");
+                    iframe.style.position = "fixed";
+                    iframe.style.right = "0";
+                    iframe.style.bottom = "0";
+                    iframe.style.width = "0";
+                    iframe.style.height = "0";
+                    iframe.style.border = "0";
+                    document.body.appendChild(iframe);
+                    const idoc = iframe.contentWindow.document;
+                    idoc.open();
+                    idoc.write(fullDoc);
+                    idoc.close();
+                    setTimeout(function() {{
+                        iframe.contentWindow.focus();
+                        iframe.contentWindow.print();
+                        setTimeout(function() {{ iframe.remove(); }}, 1000);
+                    }}, 250);
+                }}
+            }});
+        }})();
+        </script>
+        """,
+      height=54,
+  )
+  st.markdown("</div>", unsafe_allow_html=True)
 
 
 # ---------------------------------------------------------
@@ -1173,16 +1214,11 @@ with tab_raporlar:
         "Rapor oluşturmak için en az bir öğrenci ve deneme kaydı bulunmalıdır."
     )
   else:
-    r_top1, r_top2 = st.columns([3, 1])
-    with r_top1:
-      rapor_turu = st.radio(
-          "Rapor Türü Seçin",
-          ["👤 Bireysel Öğrenci Raporu", "🏫 Sınıf / Şube Bazlı Rapor"],
-          horizontal=True,
-      )
-    with r_top2:
-      yazdir_butonu_goster("rapor_ust")
-
+    rapor_turu = st.radio(
+        "Rapor Türü Seçin",
+        ["👤 Bireysel Öğrenci Raporu", "🏫 Sınıf / Şube Bazlı Rapor"],
+        horizontal=True,
+    )
     st.divider()
 
     # -----------------------------------------------------
@@ -1267,6 +1303,15 @@ with tab_raporlar:
           isaret = "+" if fark > 0 else ""
           degisim_metni = f"{isaret}{fark} Net"
 
+        k1, k2, k3, k4, k5 = st.columns(5)
+        k1.metric("Girdiği Deneme", len(ogr_denemeleri))
+        k2.metric("Ortalama Net", ort_net if ort_net is not None else "-")
+        k3.metric(
+            "En Yüksek Net", en_yuksek_net if en_yuksek_net is not None else "-"
+        )
+        k4.metric("Ortalama Puan", ort_puan if ort_puan is not None else "-")
+        k5.metric("Son Deneme Değişimi", degisim_metni)
+
         ders_ozet_rows = []
         son_d_adi = list(ogr_denemeleri.keys())[-1]
         son_d_veri = ogr_denemeleri[son_d_adi]
@@ -1320,46 +1365,49 @@ with tab_raporlar:
           bireysel_tablo.append(satir)
         df_bireysel_tablo = pd.DataFrame(bireysel_tablo)
 
+        st.markdown("#### Ders Bazlı Ortalama ve Son Deneme Raporu")
+        st.dataframe(df_ders_ozet, use_container_width=True, hide_index=True)
+
+        st.markdown("#### Tüm Denemeler Bireysel Rapor Tablosu")
+        st.dataframe(
+            df_bireysel_tablo, use_container_width=True, hide_index=True
+        )
+
         rapor_tarihi = datetime.now().strftime("%d.%m.%Y %H:%M")
-        bireysel_html = f"""
-                <div class="yazdir-kutu">
-                    <div class="yazdir-baslik-satiri">
-                        <div>
-                            <h3>Bireysel Öğrenci Deneme Raporu — {sec_ogr['ad_soyad']}</h3>
-                            <div>Sınıf: <strong>{sec_ogr['sinif']}</strong> ({get_kademe(sec_ogr['sinif'])}) | Okul No: <strong>{sec_ogr['okul_no']}</strong></div>
-                        </div>
-                        <div style="font-size:12px; color:#4b5563;">Rapor Tarihi: {rapor_tarihi}</div>
-                    </div>
-                    <div class="yazdir-ozet-grid">
-                        <div class="yazdir-kart">
-                            <div class="yazdir-kart-baslik">Girdiği Deneme</div>
-                            <div class="yazdir-kart-deger">{len(ogr_denemeleri)}</div>
-                        </div>
-                        <div class="yazdir-kart">
-                            <div class="yazdir-kart-baslik">Ortalama Net</div>
-                            <div class="yazdir-kart-deger">{ort_net if ort_net is not None else '-'}</div>
-                        </div>
-                        <div class="yazdir-kart">
-                            <div class="yazdir-kart-baslik">En Yüksek Net</div>
-                            <div class="yazdir-kart-deger">{en_yuksek_net if en_yuksek_net is not None else '-'}</div>
-                        </div>
-                        <div class="yazdir-kart">
-                            <div class="yazdir-kart-baslik">Ortalama Puan</div>
-                            <div class="yazdir-kart-deger">{ort_puan if ort_puan is not None else '-'}</div>
-                        </div>
-                        <div class="yazdir-kart">
-                            <div class="yazdir-kart-baslik">Son Deneme Değişimi</div>
-                            <div class="yazdir-kart-deger">{degisim_metni}</div>
-                        </div>
-                    </div>
-                    <h4>Ders Bazlı Ortalama ve Son Deneme Raporu</h4>
-                    {df_to_html_table(df_ders_ozet)}
-                    <h4>Tüm Denemeler Bireysel Rapor Tablosu</h4>
-                    {df_to_html_table(df_bireysel_tablo)}
-                </div>
-                """
-        st.markdown(bireysel_html, unsafe_allow_html=True)
-        yazdir_butonu_goster("bireysel_alt")
+        bireysel_html = (
+            '<div class="yazdir-baslik-satiri">'
+            "<div>"
+            "<h3>Bireysel Öğrenci Deneme Raporu —"
+            f" {html.escape(str(sec_ogr['ad_soyad']))}</h3>"
+            f"<div>Sınıf: <strong>{html.escape(str(sec_ogr['sinif']))}</strong>"
+            f" ({html.escape(get_kademe(sec_ogr['sinif']))}) | Okul No:"
+            f" <strong>{html.escape(str(sec_ogr['okul_no']))}</strong></div>"
+            "</div>"
+            f'<div style="font-size:12px; color:#4b5563;">Rapor Tarihi: {rapor_tarihi}</div>'
+            "</div>"
+            '<div class="yazdir-ozet-grid">'
+            '<div class="yazdir-kart"><div class="yazdir-kart-baslik">Girdiği'
+            ' Deneme</div><div'
+            f' class="yazdir-kart-deger">{len(ogr_denemeleri)}</div></div>'
+            '<div class="yazdir-kart"><div class="yazdir-kart-baslik">Ortalama'
+            ' Net</div><div'
+            f' class="yazdir-kart-deger">{ort_net if ort_net is not None else "-"}</div></div>'
+            '<div class="yazdir-kart"><div class="yazdir-kart-baslik">En'
+            ' Yüksek Net</div><div'
+            f' class="yazdir-kart-deger">{en_yuksek_net if en_yuksek_net is not None else "-"}</div></div>'
+            '<div class="yazdir-kart"><div class="yazdir-kart-baslik">Ortalama'
+            ' Puan</div><div'
+            f' class="yazdir-kart-deger">{ort_puan if ort_puan is not None else "-"}</div></div>'
+            '<div class="yazdir-kart"><div class="yazdir-kart-baslik">Son'
+            ' Deneme Değişimi</div><div'
+            f' class="yazdir-kart-deger">{html.escape(degisim_metni)}</div></div>'
+            "</div>"
+            "<h4>Ders Bazlı Ortalama ve Son Deneme Raporu</h4>"
+            + df_to_html_table(df_ders_ozet)
+            + "<h4>Tüm Denemeler Bireysel Rapor Tablosu</h4>"
+            + df_to_html_table(df_bireysel_tablo)
+        )
+        yazdir_rapor_butonu_goster(bireysel_html, "bireysel_rapor")
 
     # -----------------------------------------------------
     # B) SINIF / ŞUBE BAZLI RAPOR
@@ -1440,6 +1488,12 @@ with tab_raporlar:
             else None
         )
 
+        s1, s2, s3, s4 = st.columns(4)
+        s1.metric("Sınava Giren Öğrenci", len(df_sinif))
+        s2.metric("Ortalama Net", net_ort if net_ort is not None else "-")
+        s3.metric("Ortalama Puan", puan_ort if puan_ort is not None else "-")
+        s4.metric("En Yüksek Net", en_yuksek if en_yuksek is not None else "-")
+
         ders_ort_rows = []
         for ders in DERS_LISTESI:
           col_name = f"{ders} Net"
@@ -1454,42 +1508,42 @@ with tab_raporlar:
             })
         df_ders_ort = pd.DataFrame(ders_ort_rows)
 
+        st.markdown("#### Ders Bazlı Sınıf / Grup Net Ortalamaları")
+        st.dataframe(df_ders_ort, use_container_width=True, hide_index=True)
+
+        st.markdown("#### Sınıf / Grup Öğrenci Rapor Tablosu")
+        st.dataframe(df_sinif, use_container_width=True, hide_index=True)
+
         rapor_tarihi = datetime.now().strftime("%d.%m.%Y %H:%M")
-        sinif_html = f"""
-                <div class="yazdir-kutu">
-                    <div class="yazdir-baslik-satiri">
-                        <div>
-                            <h3>Sınıf / Grup Deneme Raporu — {sec_rapor_sube}</h3>
-                            <div>Deneme: <strong>{sec_rapor_deneme}</strong></div>
-                        </div>
-                        <div style="font-size:12px; color:#4b5563;">Rapor Tarihi: {rapor_tarihi}</div>
-                    </div>
-                    <div class="yazdir-ozet-grid">
-                        <div class="yazdir-kart">
-                            <div class="yazdir-kart-baslik">Sınava Giren Öğrenci</div>
-                            <div class="yazdir-kart-deger">{len(df_sinif)}</div>
-                        </div>
-                        <div class="yazdir-kart">
-                            <div class="yazdir-kart-baslik">Ortalama Net</div>
-                            <div class="yazdir-kart-deger">{net_ort if net_ort is not None else '-'}</div>
-                        </div>
-                        <div class="yazdir-kart">
-                            <div class="yazdir-kart-baslik">Ortalama Puan</div>
-                            <div class="yazdir-kart-deger">{puan_ort if puan_ort is not None else '-'}</div>
-                        </div>
-                        <div class="yazdir-kart">
-                            <div class="yazdir-kart-baslik">En Yüksek Net</div>
-                            <div class="yazdir-kart-deger">{en_yuksek if en_yuksek is not None else '-'}</div>
-                        </div>
-                    </div>
-                    <h4>Ders Bazlı Sınıf / Grup Net Ortalamaları</h4>
-                    {df_to_html_table(df_ders_ort)}
-                    <h4>Sınıf / Grup Öğrenci Rapor Tablosu</h4>
-                    {df_to_html_table(df_sinif)}
-                </div>
-                """
-        st.markdown(sinif_html, unsafe_allow_html=True)
-        yazdir_butonu_goster("sinif_alt")
+        sinif_html = (
+            '<div class="yazdir-baslik-satiri">'
+            "<div>"
+            "<h3>Sınıf / Grup Deneme Raporu —"
+            f" {html.escape(str(sec_rapor_sube))}</h3>"
+            f"<div>Deneme: <strong>{html.escape(str(sec_rapor_deneme))}</strong></div>"
+            "</div>"
+            f'<div style="font-size:12px; color:#4b5563;">Rapor Tarihi: {rapor_tarihi}</div>'
+            "</div>"
+            '<div class="yazdir-ozet-grid">'
+            '<div class="yazdir-kart"><div class="yazdir-kart-baslik">Sınava'
+            ' Giren Öğrenci</div><div'
+            f' class="yazdir-kart-deger">{len(df_sinif)}</div></div>'
+            '<div class="yazdir-kart"><div class="yazdir-kart-baslik">Ortalama'
+            ' Net</div><div'
+            f' class="yazdir-kart-deger">{net_ort if net_ort is not None else "-"}</div></div>'
+            '<div class="yazdir-kart"><div class="yazdir-kart-baslik">Ortalama'
+            ' Puan</div><div'
+            f' class="yazdir-kart-deger">{puan_ort if puan_ort is not None else "-"}</div></div>'
+            '<div class="yazdir-kart"><div class="yazdir-kart-baslik">En'
+            ' Yüksek Net</div><div'
+            f' class="yazdir-kart-deger">{en_yuksek if en_yuksek is not None else "-"}</div></div>'
+            "</div>"
+            "<h4>Ders Bazlı Sınıf / Grup Net Ortalamaları</h4>"
+            + df_to_html_table(df_ders_ort)
+            + "<h4>Sınıf / Grup Öğrenci Rapor Tablosu</h4>"
+            + df_to_html_table(df_sinif)
+        )
+        yazdir_rapor_butonu_goster(sinif_html, "sinif_rapor")
 
 # =========================================================
 # SEKME 5: MANUEL ÖĞRENCİ EKLEME / GÜNCELLEME
