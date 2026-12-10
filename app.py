@@ -43,6 +43,24 @@ def save_db(db: dict) -> None:
   os.replace(temp_name, DB_PATH)
 
 
+def deneme_sil(db: dict, deneme_adi: str) -> tuple[dict, int]:
+  """Belirtilen denemeyi arşivden ve tüm öğrenci kayıtlarından siler."""
+  denemeler = db.setdefault("denemeler", {})
+  ogrenciler = db.setdefault("ogrenciler", {})
+
+  silinen_ogrenci_kaydi = 0
+  for ogr in ogrenciler.values():
+    ogr_denemeleri = ogr.get("denemeler", {})
+    if deneme_adi in ogr_denemeleri:
+      del ogr_denemeleri[deneme_adi]
+      silinen_ogrenci_kaydi += 1
+
+  if deneme_adi in denemeler:
+    del denemeler[deneme_adi]
+
+  return db, silinen_ogrenci_kaydi
+
+
 # ---------------------------------------------------------
 # NORMALİZASYON & ANAHTAR OLUŞTURMA
 # ---------------------------------------------------------
@@ -356,8 +374,8 @@ def aktar_deneme_sonuclari(
 # ---------------------------------------------------------
 st.title("📊 Mehmet Akif İnan Ortaokulu — Deneme Takip Programı")
 st.caption(
-    "Her denemenin kaydını saklayan, mükerrer üzerine yazmaya karşı korumalı"
-    " ve her öğrenciyi ayrı ayrı inceleyebileceğiniz sistem"
+    "Her denemenin kaydını saklayan, deneme silme destekli ve her öğrenciyi"
+    " ayrı ayrı inceleyebileceğiniz sistem"
 )
 
 db = load_db()
@@ -365,7 +383,7 @@ db = load_db()
 tab_aktar, tab_ogrenciler, tab_denemeler, tab_manuel = st.tabs([
     "📥 PDF Deneme Aktar",
     "👨‍🎓 Öğrenci İnceleme & Tüm Kayıtları",
-    "📚 Kayıtlı Denemeler Arşivi",
+    "📚 Kayıtlı Denemeler & Silme",
     "➕ Manuel Öğrenci / Kayıt",
 ])
 
@@ -608,7 +626,7 @@ with tab_ogrenciler:
             st.json(ogr_denemeleri[secilen_d_adi])
 
 # =========================================================
-# SEKME 3: KAYITLI DENEMELER ARŞİVİ & ŞUBE ÖZETİ
+# SEKME 3: KAYITLI DENEMELER ARŞİVİ & DENEME SİLME
 # =========================================================
 with tab_denemeler:
   st.subheader("Sistemde Kayıtlı Tüm Denemeler")
@@ -646,8 +664,34 @@ with tab_denemeler:
     )
 
     st.divider()
+    st.markdown("#### 🗑️ Deneme Kaydı Sil")
+    silinecek_deneme = st.selectbox(
+        "Silmek İstediğiniz Denemeyi Seçin",
+        list(denemeler.keys()),
+        key="silinecek_deneme_select",
+    )
+    sil_onay = st.checkbox(
+        f"**'{silinecek_deneme}'** denemesini arşivden ve tüm öğrencilerin"
+        " kayıtlarından kalıcı olarak silmeyi onaylıyorum.",
+        value=False,
+    )
+    if st.button("🗑️ Seçili Denemeyi Sil", type="secondary"):
+      if not sil_onay:
+        st.warning("Silme işleminden önce onay kutusunu işaretleyin.")
+      else:
+        db, silinen_sayi = deneme_sil(db, silinecek_deneme)
+        save_db(db)
+        st.success(
+            f"**'{silinecek_deneme}'** denemesi silindi ({silinen_sayi}"
+            " öğrenci kaydından kaldırıldı)."
+        )
+        st.rerun()
+
+    st.divider()
     secilen_arsiv_deneme = st.selectbox(
-        "Deneme Bazında Tüm Öğrenci Sonuçlarını Gör", list(denemeler.keys())
+        "Deneme Bazında Tüm Öğrenci Sonuçlarını Gör",
+        list(denemeler.keys()),
+        key="arsiv_deneme_select",
     )
     if secilen_arsiv_deneme:
       d_ogrenci_rows = []
