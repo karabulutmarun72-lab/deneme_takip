@@ -16,7 +16,7 @@ st.set_page_config(
     layout="wide",
 )
 
-# Streamlit arayüz rozet/menü öğelerini gizleme ve yazdırma (@media print) düzeni
+# Streamlit arayüz rozet/menü öğelerini gizleme ve yatay yazdırma (@media print) düzeni
 st.markdown(
     """
     <style>
@@ -28,6 +28,10 @@ st.markdown(
     }
 
     @media print {
+        @page {
+            size: A4 landscape;
+            margin: 10mm;
+        }
         [data-testid="stSidebar"],
         [data-testid="stHeader"],
         [data-testid="stToolbar"],
@@ -111,24 +115,30 @@ DERS_LISTESI = [
 
 
 # ---------------------------------------------------------
-# YAZDIRMA YARDIMCI FONKSİYONLARI
+# YAZDIRMA YARDIMCI FONKSİYONLARI (YATAY A4 DÜZENİ)
 # ---------------------------------------------------------
 def df_to_html_table(df: pd.DataFrame) -> str:
   if df is None or df.empty:
     return "<p>Kayıt bulunamadı.</p>"
   temiz_df = df.fillna("-")
-  headers = "".join(
-      f"<th>{html.escape(str(col))}</th>" for col in temiz_df.columns
-  )
+  headers = []
+  for col in temiz_df.columns:
+    col_str = str(col)
+    cls = ' class="col-uzun"' if col_str in {"Deneme Adı", "Ad Soyad"} else ""
+    headers.append(f"<th{cls}>{html.escape(col_str)}</th>")
+
   rows_html = []
   for _, row in temiz_df.iterrows():
-    cells = "".join(
-        f"<td>{html.escape(str(row[col]))}</td>" for col in temiz_df.columns
-    )
-    rows_html.append(f"<tr>{cells}</tr>")
+    cells = []
+    for col in temiz_df.columns:
+      col_str = str(col)
+      cls = ' class="col-uzun"' if col_str in {"Deneme Adı", "Ad Soyad"} else ""
+      cells.append(f"<td{cls}>{html.escape(str(row[col]))}</td>")
+    rows_html.append(f"<tr>{''.join(cells)}</tr>")
+
   return (
       '<table class="yazdir-tablo">'
-      f"<thead><tr>{headers}</tr></thead>"
+      f"<thead><tr>{''.join(headers)}</tr></thead>"
       f"<tbody>{''.join(rows_html)}</tbody>"
       "</table>"
   )
@@ -142,27 +152,29 @@ def rapor_tam_belge_olustur(icerik_html: str) -> str:
       '<meta charset="utf-8">'
       "<title>Deneme Raporu</title>"
       "<style>"
-      "@page { size: A4 portrait; margin: 12mm; }"
+      "@page { size: A4 landscape; margin: 10mm; }"
       "body { font-family: Arial, sans-serif; color: #111827; background:"
       " #ffffff; margin: 0; padding: 0; }"
       ".yazdir-baslik-satiri { display: flex; justify-content:"
       " space-between; align-items: baseline; border-bottom: 2px solid"
-      " #1f2937; padding-bottom: 8px; margin-bottom: 14px; }"
-      ".yazdir-baslik-satiri h3 { margin: 0 0 4px 0; font-size: 18px; }"
+      " #1f2937; padding-bottom: 6px; margin-bottom: 10px; }"
+      ".yazdir-baslik-satiri h3 { margin: 0 0 3px 0; font-size: 16px; }"
       ".yazdir-ozet-grid { display: grid; grid-template-columns:"
-      " repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; margin: 12px 0 16px"
+      " repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; margin: 10px 0 12px"
       " 0; }"
-      ".yazdir-kart { border: 1px solid #d1d5db; border-radius: 8px; padding:"
-      " 10px 12px; background-color: #f9fafb; }"
-      ".yazdir-kart-baslik { font-size: 11px; color: #4b5563; margin-bottom:"
-      " 4px; }"
-      ".yazdir-kart-deger { font-size: 16px; font-weight: 700; color:"
+      ".yazdir-kart { border: 1px solid #d1d5db; border-radius: 6px; padding:"
+      " 8px 10px; background-color: #f9fafb; }"
+      ".yazdir-kart-baslik { font-size: 10px; color: #4b5563; margin-bottom:"
+      " 2px; }"
+      ".yazdir-kart-deger { font-size: 15px; font-weight: 700; color:"
       " #111827; }"
-      "h4 { margin: 14px 0 6px 0; font-size: 14px; }"
+      "h4 { margin: 10px 0 5px 0; font-size: 13px; }"
       ".yazdir-tablo { width: 100%; border-collapse: collapse; margin-top:"
-      " 6px; margin-bottom: 14px; font-size: 11px; }"
+      " 4px; margin-bottom: 12px; font-size: 10px; }"
       ".yazdir-tablo th, .yazdir-tablo td { border: 1px solid #d1d5db;"
-      " padding: 5px 6px; text-align: left; word-break: break-word; }"
+      " padding: 4px 5px; text-align: left; white-space: nowrap; }"
+      ".yazdir-tablo th.col-uzun, .yazdir-tablo td.col-uzun { max-width:"
+      " 220px; white-space: normal; word-break: break-word; }"
       ".yazdir-tablo th { background-color: #f3f4f6; font-weight: 600; }"
       "</style>"
       "</head>"
@@ -177,45 +189,13 @@ def yazdir_rapor_butonu_goster(
     rapor_icerik_html: str | None = None, anahtar_ek: str = ""
 ):
   """
-    rapor_icerik_html verilirse seçili raporu temiz bir iframe üzerinden yazdırır ve HTML olarak indirir.
-    rapor_icerik_html None ise üst çubukta sayfa yazdırma tetikleyicisi gösterir.
+    rapor_icerik_html verilirse seçili raporu yatay A4 düzeninde temiz bir iframe üzerinden yazdırır
+    ve HTML olarak indirir.
     """
-  st.markdown('<div class="no-print">', unsafe_allow_html=True)
   if not rapor_icerik_html:
-    components.html(
-        f"""
-            <div style="display:flex; justify-content:flex-end; align-items:center;">
-                <button id="top_print_{anahtar_ek}" type="button" style="
-                    background-color:#2563eb;
-                    color:#ffffff;
-                    border:none;
-                    border-radius:8px;
-                    padding:8px 14px;
-                    font-size:13px;
-                    font-weight:600;
-                    cursor:pointer;
-                ">🖨️ Raporu Yazdır / PDF Kaydet</button>
-            </div>
-            <script>
-            (function() {{
-                const btn = document.getElementById("top_print_{anahtar_ek}");
-                if (!btn) return;
-                btn.addEventListener("click", function() {{
-                    try {{
-                        window.parent.focus();
-                        window.parent.print();
-                    }} catch (e) {{
-                        window.print();
-                    }}
-                }});
-            }})();
-            </script>
-            """,
-        height=44,
-    )
-    st.markdown("</div>", unsafe_allow_html=True)
     return
 
+  st.markdown('<div class="no-print">', unsafe_allow_html=True)
   tam_belge = rapor_tam_belge_olustur(rapor_icerik_html)
   encoded_doc = json.dumps(tam_belge)
 
@@ -228,12 +208,12 @@ def yazdir_rapor_butonu_goster(
                 color:#ffffff;
                 border:none;
                 border-radius:8px;
-                padding:8px 16px;
-                font-size:14px;
+                padding:8px 14px;
+                font-size:13px;
                 font-weight:600;
                 cursor:pointer;
                 width:100%;
-            ">🖨️ Raporu Yazdır / PDF Kaydet</button>
+            ">🖨️ Yatay Yazdır / PDF Kaydet</button>
             <script>
             (function() {{
                 const btn = document.getElementById("print_{anahtar_ek}");
@@ -261,12 +241,12 @@ def yazdir_rapor_butonu_goster(
             }})();
             </script>
             """,
-        height=48,
+        height=46,
     )
 
   with col_dl:
     st.download_button(
-        label="📄 Yazdırılabilir HTML Rapor İndir",
+        label="📄 Yatay HTML Rapor İndir",
         data=tam_belge.encode("utf-8"),
         file_name=f"deneme_raporu_{anahtar_ek}.html",
         mime="text/html",
@@ -1217,7 +1197,7 @@ with tab_denemeler:
         st.dataframe(df_d_ogr, use_container_width=True, hide_index=True)
 
 # =========================================================
-# SEKME 4: BİREYSEL & SINIF BAZLI RAPORLAR (+ YAZDIR)
+# SEKME 4: BİREYSEL & SINIF BAZLI RAPORLAR (+ YATAY YAZDIR)
 # =========================================================
 with tab_raporlar:
   st.subheader("Bireysel ve Sınıf Bazlı Deneme Raporları")
@@ -1229,16 +1209,11 @@ with tab_raporlar:
         "Rapor oluşturmak için en az bir öğrenci ve deneme kaydı bulunmalıdır."
     )
   else:
-    r_top1, r_top2 = st.columns([3, 1])
-    with r_top1:
-      rapor_turu = st.radio(
-          "Rapor Türü Seçin",
-          ["👤 Bireysel Öğrenci Raporu", "🏫 Sınıf / Şube Bazlı Rapor"],
-          horizontal=True,
-      )
-    with r_top2:
-      yazdir_rapor_butonu_goster(None, "rapor_ust")
-
+    rapor_turu = st.radio(
+        "Rapor Türü Seçin",
+        ["👤 Bireysel Öğrenci Raporu", "🏫 Sınıf / Şube Bazlı Rapor"],
+        horizontal=True,
+    )
     st.divider()
 
     # -----------------------------------------------------
@@ -1323,15 +1298,6 @@ with tab_raporlar:
           isaret = "+" if fark > 0 else ""
           degisim_metni = f"{isaret}{fark} Net"
 
-        k1, k2, k3, k4, k5 = st.columns(5)
-        k1.metric("Girdiği Deneme", len(ogr_denemeleri))
-        k2.metric("Ortalama Net", ort_net if ort_net is not None else "-")
-        k3.metric(
-            "En Yüksek Net", en_yuksek_net if en_yuksek_net is not None else "-"
-        )
-        k4.metric("Ortalama Puan", ort_puan if ort_puan is not None else "-")
-        k5.metric("Son Deneme Değişimi", degisim_metni)
-
         ders_ozet_rows = []
         son_d_adi = list(ogr_denemeleri.keys())[-1]
         son_d_veri = ogr_denemeleri[son_d_adi]
@@ -1385,14 +1351,6 @@ with tab_raporlar:
           bireysel_tablo.append(satir)
         df_bireysel_tablo = pd.DataFrame(bireysel_tablo)
 
-        st.markdown("#### Ders Bazlı Ortalama ve Son Deneme Raporu")
-        st.dataframe(df_ders_ozet, use_container_width=True, hide_index=True)
-
-        st.markdown("#### Tüm Denemeler Bireysel Rapor Tablosu")
-        st.dataframe(
-            df_bireysel_tablo, use_container_width=True, hide_index=True
-        )
-
         rapor_tarihi = datetime.now().strftime("%d.%m.%Y %H:%M")
         bireysel_html = (
             '<div class="yazdir-baslik-satiri">'
@@ -1427,28 +1385,66 @@ with tab_raporlar:
             + "<h4>Tüm Denemeler Bireysel Rapor Tablosu</h4>"
             + df_to_html_table(df_bireysel_tablo)
         )
+
+        # Üst yazdır / HTML indir alanı
+        yazdir_rapor_butonu_goster(bireysel_html, "bireysel_ust")
+
+        k1, k2, k3, k4, k5 = st.columns(5)
+        k1.metric("Girdiği Deneme", len(ogr_denemeleri))
+        k2.metric("Ortalama Net", ort_net if ort_net is not None else "-")
+        k3.metric(
+            "En Yüksek Net", en_yuksek_net if en_yuksek_net is not None else "-"
+        )
+        k4.metric("Ortalama Puan", ort_puan if ort_puan is not None else "-")
+        k5.metric("Son Deneme Değişimi", degisim_metni)
+
+        st.markdown("#### Ders Bazlı Ortalama ve Son Deneme Raporu")
+        st.dataframe(df_ders_ozet, use_container_width=True, hide_index=True)
+
+        st.markdown("#### Tüm Denemeler Bireysel Rapor Tablosu")
+        st.dataframe(
+            df_bireysel_tablo, use_container_width=True, hide_index=True
+        )
+
+        # Alt yazdır / HTML indir alanı
         yazdir_rapor_butonu_goster(bireysel_html, "bireysel_alt")
 
     # -----------------------------------------------------
-    # B) SINIF / ŞUBE BAZLI RAPOR
+    # B) SINIF / ŞUBE BAZLI RAPOR (Sınıf -> Şube -> Deneme)
     # -----------------------------------------------------
     else:
-      r_col1, r_col2 = st.columns(2)
+      r_col1, r_col2, r_col3 = st.columns([1, 1, 2])
       with r_col1:
-        sec_rapor_deneme = st.selectbox(
-            "Deneme Seçin", list(denemeler.keys()), key="rapor_deneme_select"
+        s_kademe_secenekleri = sorted(
+            {get_kademe(v["sinif"]) for v in ogrenciler.values()}
+        )
+        sec_s_kademe = st.selectbox(
+            "1. Sınıf Seçin", s_kademe_secenekleri, key="rapor_s_kademe"
         )
       with r_col2:
-        mevcut_subeler = sorted({v["sinif"] for v in ogrenciler.values()})
+        mevcut_subeler = sorted({
+            v["sinif"]
+            for v in ogrenciler.values()
+            if get_kademe(v["sinif"]) == sec_s_kademe
+        })
         sec_rapor_sube = st.selectbox(
-            "Sınıf / Şube Seçin",
-            ["Tüm Şubeler"] + mevcut_subeler,
+            "2. Şube Seçin",
+            [f"Tüm {sec_s_kademe} Şubeleri"] + mevcut_subeler,
             key="rapor_sube_select",
+        )
+      with r_col3:
+        sec_rapor_deneme = st.selectbox(
+            "3. Deneme Seçin", list(denemeler.keys()), key="rapor_deneme_select"
         )
 
       sinif_satirlari = []
       for ogr in ogrenciler.values():
-        if sec_rapor_sube != "Tüm Şubeler" and ogr["sinif"] != sec_rapor_sube:
+        if get_kademe(ogr["sinif"]) != sec_s_kademe:
+          continue
+        if (
+            not sec_rapor_sube.startswith("Tüm ")
+            and ogr["sinif"] != sec_rapor_sube
+        ):
           continue
         if sec_rapor_deneme not in ogr.get("denemeler", {}):
           continue
@@ -1508,12 +1504,6 @@ with tab_raporlar:
             else None
         )
 
-        s1, s2, s3, s4 = st.columns(4)
-        s1.metric("Sınava Giren Öğrenci", len(df_sinif))
-        s2.metric("Ortalama Net", net_ort if net_ort is not None else "-")
-        s3.metric("Ortalama Puan", puan_ort if puan_ort is not None else "-")
-        s4.metric("En Yüksek Net", en_yuksek if en_yuksek is not None else "-")
-
         ders_ort_rows = []
         for ders in DERS_LISTESI:
           col_name = f"{ders} Net"
@@ -1527,12 +1517,6 @@ with tab_raporlar:
                 "En Yüksek Net": seri.max() if not seri.empty else None,
             })
         df_ders_ort = pd.DataFrame(ders_ort_rows)
-
-        st.markdown("#### Ders Bazlı Sınıf / Grup Net Ortalamaları")
-        st.dataframe(df_ders_ort, use_container_width=True, hide_index=True)
-
-        st.markdown("#### Sınıf / Grup Öğrenci Rapor Tablosu")
-        st.dataframe(df_sinif, use_container_width=True, hide_index=True)
 
         rapor_tarihi = datetime.now().strftime("%d.%m.%Y %H:%M")
         sinif_html = (
@@ -1563,6 +1547,23 @@ with tab_raporlar:
             + "<h4>Sınıf / Grup Öğrenci Rapor Tablosu</h4>"
             + df_to_html_table(df_sinif)
         )
+
+        # Üst yazdır / HTML indir alanı
+        yazdir_rapor_butonu_goster(sinif_html, "sinif_ust")
+
+        s1, s2, s3, s4 = st.columns(4)
+        s1.metric("Sınava Giren Öğrenci", len(df_sinif))
+        s2.metric("Ortalama Net", net_ort if net_ort is not None else "-")
+        s3.metric("Ortalama Puan", puan_ort if puan_ort is not None else "-")
+        s4.metric("En Yüksek Net", en_yuksek if en_yuksek is not None else "-")
+
+        st.markdown("#### Ders Bazlı Sınıf / Grup Net Ortalamaları")
+        st.dataframe(df_ders_ort, use_container_width=True, hide_index=True)
+
+        st.markdown("#### Sınıf / Grup Öğrenci Rapor Tablosu")
+        st.dataframe(df_sinif, use_container_width=True, hide_index=True)
+
+        # Alt yazdır / HTML indir alanı
         yazdir_rapor_butonu_goster(sinif_html, "sinif_alt")
 
 # =========================================================
