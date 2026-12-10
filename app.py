@@ -1,4 +1,5 @@
 from datetime import datetime
+import io
 import json
 import os
 import re
@@ -47,7 +48,6 @@ def save_db(db: dict) -> None:
 # ---------------------------------------------------------
 def normalize_sinif(sinif_str: str) -> str:
   s = re.sub(r"\s+", "", (sinif_str or "").upper())
-  # Örn: 8A -> 8-A standartlaştırması
   m = re.match(r"^(\d+)-?([A-ZÇĞİÖŞÜ]+)$", s)
   if m:
     return f"{m.group(1)}-{m.group(2)}"
@@ -72,37 +72,63 @@ def tr_to_float(val_str: str) -> float:
     return 0.0
 
 
+def extract_ders_detaylari(nums: list[str]) -> dict:
+  """
+    LGS sıralı sonuç listelerinde genellikle 6 ders için (D, Y, Net) üçlüleri yer alır:
+    Türkçe, İnkılap Tarihi, Din Kültürü, Yabancı Dil, Matematik, Fen Bilimleri
+    """
+  ders_adlari = [
+      "Türkçe",
+      "İnkılap Tarihi",
+      "Din Kültürü",
+      "Yabancı Dil",
+      "Matematik",
+      "Fen Bilimleri",
+  ]
+  dersler = {}
+  if len(nums) >= 18:
+    for i, ders in enumerate(ders_adlari):
+      try:
+        d = int(float(nums[i * 3].replace(",", ".")))
+        y = int(float(nums[i * 3 + 1].replace(",", ".")))
+        n = round(tr_to_float(nums[i * 3 + 2]), 2)
+        dersler[ders] = {"D": d, "Y": y, "Net": n}
+      except Exception:
+        pass
+  return dersler
+
+
 # ---------------------------------------------------------
-# PDF AYRIŞTIRICI (Sempatik / LGS Deneme Listeleri İçin)
+# ÖNBELLEKLİ PDF AYRIŞTIRICI (Büyük PDF'ler İçin Hızlı)
 # ---------------------------------------------------------
-def parse_deneme_pdf(uploaded_file) -> tuple[str, list[dict]]:
-  reader = PdfReader(uploaded_file)
+@st.cache_data(show_spinner=False)
+def parse_deneme_pdf_cached(file_bytes: bytes, file_name: str):
+  reader = PdfReader(io.BytesIO(file_bytes))
   full_lines = []
   detected_exam_name = ""
 
   for page in reader.pages:
     text = page.extract_text() or ""
+    if not text.strip():
+      continue
     for raw_line in text.splitlines():
       line = " ".join(raw_line.split()).strip()
-      if line:
-        full_lines.append(line)
-        if not detected_exam_name and (
-            "İZLEME" in line.upper()
-            or "DENEME" in line.upper()
-            or "SINAV" in line.upper()
-        ):
-          if len(line) < 80 and not re.match(r"^\d+\s", line):
-            detected_exam_name = line
+      if not line:
+        continue
+      full_lines.append(line)
+      if not detected_exam_name and (
+          "İZLEME" in line.upper()
+          or "DENEME" in line.upper()
+          or "SINAV" in line.upper()
+      ):
+        if len(line) < 80 and not re.match(r"^\d+\s", line):
+          detected_exam_name = line
 
   if not detected_exam_name:
-    detected_exam_name = os.path.splitext(uploaded_file.name)[0]
+    detected_exam_name = os.path.splitext(file_name)[0]
 
-  # Öğrenci satırlarını yakalama:
-  # Örnek yapı: [Sıra No] [Okul No] [Ad Soyad] [Şube/Sınıf (8-A vb.)] [Sayısal D/Y/Net & Puan verileri]
-  # Ayrıca şubenin başta olduğu varyasyonları da destekler.
   students_map = {}
 
-  # Desen 1: SıraNo OkulNo AdSoyad Sınıf(8-A) Sayılar...
   pattern_1 = re.compile(
       r"^(?P<sira>\d{1,3})\s+"
       r"(?P<okul_no>\d{1,6})\s+"
@@ -111,7 +137,6 @@ def parse_deneme_pdf(uploaded_file) -> tuple[str, list[dict]]:
       r"(?P<rest>.+)$"
   )
 
-  # Desen 2: SıraNo Sınıf(8-A) OkulNo AdSoyad Sayılar...
   pattern_2 = re.compile(
       r"^(?P<sira>\d{1,3})\s+"
       r"(?P<sinif>\d{1,2}\s*-\s*[A-ZÇĞİÖŞÜa-zçğıöşü]{1,3})\s+"
@@ -130,12 +155,10 @@ def parse_deneme_pdf(uploaded_file) -> tuple[str, list[dict]]:
     ad_soyad = " ".join(m.group("ad_soyad").split()).upper()
     rest = m.group("rest")
 
-    # Satırdaki tüm sayıları (tam sayı ve virgüllü/noktalı ondalık) çek
     nums = re.findall(r"-?\d+(?:[.,]\d+)?", rest)
     if len(nums) < 2:
       continue
 
-    # LGS Puanı genelde 100 ile 500 arasında, 3 ondalıklı sayıdır (örn: 357,970)
     puan = None
     for n in reversed(nums):
       val = tr_to_float(n)
@@ -143,7 +166,6 @@ def parse_deneme_pdf(uploaded_file) -> tuple[str, list[dict]]:
         puan = round(val, 3)
         break
 
-    # Toplam Net: Genellikle puanın hemen solundaki ondalıklı sayı veya 0-90 arası ondalıklı değer
     toplam_net = None
     float_candidates = [
         tr_to_float(n)
@@ -151,14 +173,11 @@ def parse_deneme_pdf(uploaded_file) -> tuple[str, list[dict]]:
         if ("," in n or "." in n) and tr_to_float(n) <= 90.0
     ]
     if float_candidates:
-      # Eğer ders netleri + toplam net varsa en büyük ondalıklı değer (90'a kadar) toplam net olur
       toplam_net = round(max(float_candidates), 2)
 
-    # Ders bazlı D-Y-N bloklarını çıkarmaya çalış (Türkçe, İnkılap, Din, İngilizce, Matematik, Fen)
     dersler = extract_ders_detaylari(nums)
-
     key = make_student_key(sinif, okul_no)
-    # Aynı PDF'te hem okul listesi hem şube listesi varsa tekilleştir (en dolu kaydı tut)
+
     if key not in students_map or (
         puan is not None and students_map[key].get("puan") is None
     ):
@@ -169,37 +188,9 @@ def parse_deneme_pdf(uploaded_file) -> tuple[str, list[dict]]:
           "toplam_net": toplam_net,
           "puan": puan,
           "dersler": dersler,
-          "ham_satir": line,
       }
 
   return detected_exam_name, list(students_map.values())
-
-
-def extract_ders_detaylari(nums: list[str]) -> dict:
-  """
-    LGS sıralı sonuç listelerinde genellikle 6 ders için (D, Y, Net) üçlüleri yer alır:
-    Türkçe (20), T.C. İnkılap (10), Din Kültürü (10), Yabancı Dil (10), Matematik (20), Fen Bilimleri (20)
-    """
-  ders_adlari = [
-      "Türkçe",
-      "İnkılap Tarihi",
-      "Din Kültürü",
-      "Yabancı Dil",
-      "Matematik",
-      "Fen Bilimleri",
-  ]
-  dersler = {}
-  # En az 18 değer varsa (6 ders x 3 sütun: D, Y, N)
-  if len(nums) >= 18:
-    for i, ders in enumerate(ders_adlari):
-      try:
-        d = int(float(nums[i * 3].replace(",", ".")))
-        y = int(float(nums[i * 3 + 1].replace(",", ".")))
-        n = round(tr_to_float(nums[i * 3 + 2]), 2)
-        dersler[ders] = {"D": d, "Y": y, "Net": n}
-      except Exception:
-        pass
-  return dersler
 
 
 # ---------------------------------------------------------
@@ -233,7 +224,6 @@ def aktar_deneme_sonuclari(
 
     key = make_student_key(sinif, okul_no)
 
-    # 1. Kaydı olmayan öğrenciyi Sınıf + Okul No anahtarıyla otomatik oluştur
     if key not in ogrenciler:
       ogrenciler[key] = {
           "sinif": sinif,
@@ -248,7 +238,6 @@ def aktar_deneme_sonuclari(
       if mevcut_isim_guncelle and ad_soyad:
         ogrenciler[key]["ad_soyad"] = ad_soyad
 
-    # 2. Deneme sonucunu öğrencinin kaydına işle
     ogrenciler[key]["denemeler"][deneme_adi] = {
         "tarih": deneme_tarihi,
         "toplam_net": row.get("toplam_net"),
@@ -301,8 +290,11 @@ with tab_aktar:
   )
 
   if uploaded_pdf is not None:
+    file_bytes = uploaded_pdf.getvalue()
     with st.spinner("PDF okunuyor ve öğrenci satırları ayrıştırılıyor..."):
-      varsayilan_ad, parsed_rows = parse_deneme_pdf(uploaded_pdf)
+      varsayilan_ad, parsed_rows = parse_deneme_pdf_cached(
+          file_bytes, uploaded_pdf.name
+      )
 
     col1, col2, col3 = st.columns([2, 1, 1])
     with col1:
@@ -320,7 +312,6 @@ with tab_aktar:
           " tabanlı değil (taranmış görsel) olabilir."
       )
     else:
-      # Önizleme tablosu hazırla (Kayıt durumu: Yeni Kayıt / Mevcut Kayıt)
       preview_data = []
       yeni_sayac = 0
       mevcut_sayac = 0
