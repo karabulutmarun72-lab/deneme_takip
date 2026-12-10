@@ -626,11 +626,18 @@ with tab_ogrenciler:
           if secilen_d_adi:
             d_detay_veri = ogr_denemeleri[secilen_d_adi]
 
+            t_dogru = d_detay_veri.get("toplam_dogru")
+            t_yanlis = d_detay_veri.get("toplam_yanlis")
+            t_net = d_detay_veri.get("toplam_net")
+            t_puan = d_detay_veri.get("puan")
+
             om1, om2, om3, om4 = st.columns(4)
-            om1.metric("Toplam Doğru", d_detay_veri.get("toplam_dogru") ?? "-")
-            om2.metric("Toplam Yanlış", d_detay_veri.get("toplam_yanlis") ?? "-")
-            om3.metric("Toplam Net", d_detay_veri.get("toplam_net") ?? "-")
-            om4.metric("LGS Puanı", d_detay_veri.get("puan") ?? "-")
+            om1.metric("Toplam Doğru", t_dogru if t_dogru is not None else "-")
+            om2.metric(
+                "Toplam Yanlış", t_yanlis if t_yanlis is not None else "-"
+            )
+            om3.metric("Toplam Net", t_net if t_net is not None else "-")
+            om4.metric("LGS Puanı", t_puan if t_puan is not None else "-")
 
             ders_tablo_rows = []
             for ders_adi, bilgi in d_detay_veri.get("dersler", {}).items():
