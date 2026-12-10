@@ -64,6 +64,14 @@ VARSAYILAN_EK_SUTUN_ADLARI = {
     "sutun_27": "Genel Sıra",
 }
 
+SIRA_SUTUN_SIRASI = [
+    "Sınıf Sıra",
+    "Okul Sıra",
+    "İlçe Sıra",
+    "İl Sıra",
+    "Genel Sıra",
+]
+
 
 # ---------------------------------------------------------
 # VERİTABANI İŞLEMLERİ (Atomik JSON Kayıt & Okuma)
@@ -151,6 +159,54 @@ def guzel_sutun_adi(ham_anahtar: str) -> str:
   if ham_anahtar in VARSAYILAN_EK_SUTUN_ADLARI:
     return VARSAYILAN_EK_SUTUN_ADLARI[ham_anahtar]
   return ham_anahtar
+
+
+def duzenli_ek_degerler(ek_degerler: dict) -> dict[str, object]:
+  """
+    Hem yeni kayıtları hem de daha önce farklı sıra etiketiyle kaydedilmiş
+    5 sıralama değerini PDF'teki gerçek sıraya (Sınıf -> Okul -> İlçe -> İl -> Genel) göre düzenler.
+    """
+  if not isinstance(ek_degerler, dict) or not ek_degerler:
+    return {}
+
+  sira_etiket_seti = {
+      "Sınıf Sıra",
+      "Okul Sıra",
+      "İlçe Sıra",
+      "İl Sıra",
+      "Genel Sıra",
+      "sutun_23",
+      "sutun_24",
+      "sutun_25",
+      "sutun_26",
+      "sutun_27",
+  }
+
+  sira_degerleri = []
+  diger_ogeler = []
+
+  for k, v in ek_degerler.items():
+    ad = guzel_sutun_adi(k)
+    if ad in sira_etiket_seti:
+      sira_degerleri.append(v)
+    else:
+      diger_ogeler.append((ad, v))
+
+  sonuc: dict[str, object] = {}
+  for ad, v in diger_ogeler:
+    sonuc[ad] = v
+
+  for idx, val in enumerate(sira_degerleri):
+    etiket = (
+        SIRA_SUTUN_SIRASI[idx]
+        if idx < len(SIRA_SUTUN_SIRASI)
+        else f"Sıra {idx + 1}"
+    )
+    if etiket in sonuc:
+      etiket = f"{etiket} ({idx + 1})"
+    sonuc[etiket] = val
+
+  return sonuc
 
 
 def detect_header_labels(full_lines: list[str]) -> list[str]:
@@ -782,8 +838,10 @@ with tab_ogrenciler:
               satir[f"{ders_adi} Net"] = d_detay.get("Net")
               satir[f"{ders_adi} %"] = d_detay.get("Basari_Yuzde")
 
-            for ek_k, ek_v in d_veri.get("ek_degerler", {}).items():
-              satir[guzel_sutun_adi(ek_k)] = ek_v
+            for ek_k, ek_v in duzenli_ek_degerler(
+                d_veri.get("ek_degerler", {})
+            ).items():
+              satir[ek_k] = ek_v
 
             gecmis_rows.append(satir)
 
@@ -839,10 +897,12 @@ with tab_ogrenciler:
                   hide_index=True,
               )
 
-            ek_degerler = d_detay_veri.get("ek_degerler", {})
+            ek_degerler = duzenli_ek_degerler(
+                d_detay_veri.get("ek_degerler", {})
+            )
             if ek_degerler:
               ek_rows = [
-                  {"Sıralama / Alan": guzel_sutun_adi(k), "Değer": v}
+                  {"Sıralama / Alan": k, "Değer": v}
                   for k, v in ek_degerler.items()
               ]
               st.markdown("**Sıralama ve Toplam Değerleri**")
