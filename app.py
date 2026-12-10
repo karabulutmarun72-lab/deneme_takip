@@ -72,6 +72,15 @@ SIRA_SUTUN_SIRASI = [
     "Genel Sıra",
 ]
 
+DERS_LISTESI = [
+    "Türkçe",
+    "İnkılap Tarihi",
+    "Din Kültürü",
+    "Yabancı Dil",
+    "Matematik",
+    "Fen Bilimleri",
+]
+
 
 # ---------------------------------------------------------
 # VERİTABANI İŞLEMLERİ (Atomik JSON Kayıt & Okuma)
@@ -259,19 +268,11 @@ def detect_header_labels(full_lines: list[str]) -> list[str]:
 def extract_tum_degerler(
     nums_raw: list[str], detected_headers: list[str] = None
 ) -> dict:
-  ders_adlari = [
-      "Türkçe",
-      "İnkılap Tarihi",
-      "Din Kültürü",
-      "Yabancı Dil",
-      "Matematik",
-      "Fen Bilimleri",
-  ]
   dersler = {}
   used_indices = set()
 
   if len(nums_raw) >= 18:
-    for i, ders in enumerate(ders_adlari):
+    for i, ders in enumerate(DERS_LISTESI):
       idx_d, idx_y, idx_n = i * 3, i * 3 + 1, i * 3 + 2
       d_val = tr_to_float(nums_raw[idx_d])
       y_val = tr_to_float(nums_raw[idx_y])
@@ -580,16 +581,16 @@ st.title(
 )
 st.caption(
     "5, 6, 7 ve 8. sınıfların tüm deneme kayıtlarını saklayan, sınıf+okul"
-    " no ile otomatik kayıt oluşturan ve öğrenci detaylarını tablo halinde"
-    " sunan sistem"
+    " no ile otomatik kayıt oluşturan ve bireysel/sınıf raporları sunan sistem"
 )
 
 db = load_db()
 
-tab_aktar, tab_ogrenciler, tab_denemeler, tab_manuel = st.tabs([
+tab_aktar, tab_ogrenciler, tab_denemeler, tab_raporlar, tab_manuel = st.tabs([
     "📥 PDF Deneme Aktar (5-8. Sınıf)",
     "👨‍🎓 Öğrenci İnceleme & Tüm Kayıtları",
     "📚 Kayıtlı Denemeler & Silme",
+    "📈 Bireysel & Sınıf Raporları",
     "➕ Manuel Öğrenci / Kayıt",
 ])
 
@@ -1024,7 +1025,261 @@ with tab_denemeler:
         st.dataframe(df_d_ogr, use_container_width=True, hide_index=True)
 
 # =========================================================
-# SEKME 4: MANUEL ÖĞRENCİ EKLEME / GÜNCELLEME
+# SEKME 4: BİREYSEL & SINIF BAZLI RAPORLAR
+# =========================================================
+with tab_raporlar:
+  st.subheader("Bireysel ve Sınıf Bazlı Deneme Raporları")
+  ogrenciler = db.get("ogrenciler", {})
+  denemeler = db.get("denemeler", {})
+
+  if not ogrenciler or not denemeler:
+    st.info(
+        "Rapor oluşturmak için en az bir öğrenci ve deneme kaydı bulunmalıdır."
+    )
+  else:
+    rapor_turu = st.radio(
+        "Rapor Türü Seçin",
+        ["👤 Bireysel Öğrenci Raporu", "🏫 Sınıf / Şube Bazlı Rapor"],
+        horizontal=True,
+    )
+
+    st.divider()
+
+    # -----------------------------------------------------
+    # A) BİREYSEL ÖĞRENCİ RAPORU
+    # -----------------------------------------------------
+    if rapor_turu == "👤 Bireysel Öğrenci Raporu":
+      ogr_secenekleri = {}
+      for key, ogr in sorted(
+          ogrenciler.items(),
+          key=lambda item: (
+              item[1].get("sinif", ""),
+              (
+                  int(item[1].get("okul_no", "0"))
+                  if str(item[1].get("okul_no", "")).isdigit()
+                  else str(item[1].get("okul_no", ""))
+              ),
+          ),
+      ):
+        etiket = (
+            f"{ogr['sinif']} | No: {ogr['okul_no']} | {ogr['ad_soyad']}"
+            f" ({len(ogr.get('denemeler', {}))} Deneme)"
+        )
+        ogr_secenekleri[etiket] = key
+
+      sec_ogr_etiket = st.selectbox(
+          "Raporlanacak Öğrenciyi Seçin", list(ogr_secenekleri.keys())
+      )
+      sec_ogr = ogrenciler[ogr_secenekleri[sec_ogr_etiket]]
+      ogr_denemeleri = sec_ogr.get("denemeler", {})
+
+      st.markdown(
+          f"### {sec_ogr['ad_soyad']} — `{sec_ogr['sinif']}` ({get_kademe(sec_ogr['sinif'])}) | Okul No: `{sec_ogr['okul_no']}`"
+      )
+
+      if not ogr_denemeleri:
+        st.warning("Bu öğrenciye ait kayıtlı deneme bulunmuyor.")
+      else:
+        net_list = [
+            v.get("toplam_net")
+            for v in ogr_denemeleri.values()
+            if v.get("toplam_net") is not None
+        ]
+        puan_list = [
+            v.get("puan")
+            for v in ogr_denemeleri.values()
+            if v.get("puan") is not None
+        ]
+
+        ort_net = round(sum(net_list) / len(net_list), 2) if net_list else None
+        en_yuksek_net = max(net_list) if net_list else None
+        ort_puan = (
+            round(sum(puan_list) / len(puan_list), 2) if puan_list else None
+        )
+        en_yuksek_puan = max(puan_list) if puan_list else None
+
+        degisim_metni = "-"
+        if len(net_list) >= 2 and net_list[-2] is not None and net_list[-1] is not None:
+          fark = round(net_list[-1] - net_list[-2], 2)
+          isaret = "+" if fark > 0 else ""
+          degisim_metni = f"{isaret}{fark} Net"
+
+        k1, k2, k3, k4, k5 = st.columns(5)
+        k1.metric("Girdiği Deneme", len(ogr_denemeleri))
+        k2.metric("Ortalama Net", ort_net if ort_net is not None else "-")
+        k3.metric("En Yüksek Net", en_yuksek_net if en_yuksek_net is not None else "-")
+        k4.metric("Ortalama Puan", ort_puan if ort_puan is not None else "-")
+        k5.metric("Son Deneme Değişimi", degisim_metni)
+
+        # Ders bazlı ortalama ve son deneme karşılaştırma tablosu
+        ders_ozet_rows = []
+        son_d_adi = list(ogr_denemeleri.keys())[-1]
+        son_d_veri = ogr_denemeleri[son_d_adi]
+
+        for ders in DERS_LISTESI:
+          d_netler = []
+          d_yuzdeler = []
+          for d_veri in ogr_denemeleri.values():
+            d_bilgi = d_veri.get("dersler", {}).get(ders, {})
+            if d_bilgi.get("Net") is not None:
+              d_netler.append(d_bilgi["Net"])
+            if d_bilgi.get("Basari_Yuzde") is not None:
+              d_yuzdeler.append(d_bilgi["Basari_Yuzde"])
+
+          son_ders = son_d_veri.get("dersler", {}).get(ders, {})
+          ders_ozet_rows.append({
+              "Ders": ders,
+              "Ort. Net": (
+                  round(sum(d_netler) / len(d_netler), 2) if d_netler else None
+              ),
+              "Ort. Başarı %": (
+                  round(sum(d_yuzdeler) / len(d_yuzdeler), 1)
+                  if d_yuzdeler
+                  else None
+              ),
+              f"Son ({son_d_adi[:18]}) Net": son_ders.get("Net"),
+              f"Son Başarı %": son_ders.get("Basari_Yuzde"),
+          })
+
+        st.markdown("#### Ders Bazlı Ortalama ve Son Deneme Raporu")
+        st.dataframe(
+            pd.DataFrame(ders_ozet_rows),
+            use_container_width=True,
+            hide_index=True,
+        )
+
+        # Deneme bazlı bireysel rapor tablosu
+        bireysel_tablo = []
+        for d_adi, d_veri in ogr_denemeleri.items():
+          ek = duzenli_ek_degerler(d_veri.get("ek_degerler", {}))
+          satir = {
+              "Deneme Adı": d_adi,
+              "Tarih": d_veri.get("tarih", "-"),
+              "Doğru": d_veri.get("toplam_dogru"),
+              "Yanlış": d_veri.get("toplam_yanlis"),
+              "Toplam Net": d_veri.get("toplam_net"),
+              "Puan": d_veri.get("puan"),
+              "Sınıf Sıra": ek.get("Sınıf Sıra"),
+              "Okul Sıra": ek.get("Okul Sıra"),
+              "İlçe Sıra": ek.get("İlçe Sıra"),
+              "İl Sıra": ek.get("İl Sıra"),
+              "Genel Sıra": ek.get("Genel Sıra"),
+          }
+          for ders in DERS_LISTESI:
+            satir[f"{ders} Net"] = d_veri.get("dersler", {}).get(ders, {}).get("Net")
+          bireysel_tablo.append(satir)
+
+        st.markdown("#### Tüm Denemeler Bireysel Rapor Tablosu")
+        st.dataframe(
+            pd.DataFrame(bireysel_tablo),
+            use_container_width=True,
+            hide_index=True,
+        )
+
+    # -----------------------------------------------------
+    # B) SINIF / ŞUBE BAZLI RAPOR
+    # -----------------------------------------------------
+    else:
+      r_col1, r_col2 = st.columns(2)
+      with r_col1:
+        sec_rapor_deneme = st.selectbox(
+            "Deneme Seçin", list(denemeler.keys()), key="rapor_deneme_select"
+        )
+      with r_col2:
+        mevcut_subeler = sorted({v["sinif"] for v in ogrenciler.values()})
+        sec_rapor_sube = st.selectbox(
+            "Sınıf / Şube Seçin",
+            ["Tüm Şubeler"] + mevcut_subeler,
+            key="rapor_sube_select",
+        )
+
+      sinif_satirlari = []
+      for ogr in ogrenciler.values():
+        if sec_rapor_sube != "Tüm Şubeler" and ogr["sinif"] != sec_rapor_sube:
+          continue
+        if sec_rapor_deneme not in ogr.get("denemeler", {}):
+          continue
+
+        d_veri = ogr["denemeler"][sec_rapor_deneme]
+        ek = duzenli_ek_degerler(d_veri.get("ek_degerler", {}))
+        satir = {
+            "Sınıf": ogr["sinif"],
+            "Okul No": (
+                int(ogr["okul_no"])
+                if str(ogr["okul_no"]).isdigit()
+                else ogr["okul_no"]
+            ),
+            "Ad Soyad": ogr["ad_soyad"],
+            "Doğru": d_veri.get("toplam_dogru"),
+            "Yanlış": d_veri.get("toplam_yanlis"),
+            "Toplam Net": d_veri.get("toplam_net"),
+            "Puan": d_veri.get("puan"),
+            "Sınıf Sıra": ek.get("Sınıf Sıra"),
+            "Okul Sıra": ek.get("Okul Sıra"),
+            "Genel Sıra": ek.get("Genel Sıra"),
+        }
+        for ders in DERS_LISTESI:
+          satir[f"{ders} Net"] = d_veri.get("dersler", {}).get(ders, {}).get("Net")
+        sinif_satirlari.append(satir)
+
+      if not sinif_satirlari:
+        st.warning("Seçilen deneme ve sınıf için kayıt bulunamadı.")
+      else:
+        df_sinif = pd.DataFrame(sinif_satirlari)
+        if "Toplam Net" in df_sinif.columns:
+          df_sinif = df_sinif.sort_values(
+              by=["Toplam Net", "Puan"], ascending=[False, False], na_position="last"
+          ).reset_index(drop=True)
+          df_sinif.insert(0, "Grup Sırası", df_sinif.index + 1)
+
+        net_ort = (
+            round(df_sinif["Toplam Net"].dropna().mean(), 2)
+            if "Toplam Net" in df_sinif.columns and not df_sinif["Toplam Net"].dropna().empty
+            else None
+        )
+        puan_ort = (
+            round(df_sinif["Puan"].dropna().mean(), 2)
+            if "Puan" in df_sinif.columns and not df_sinif["Puan"].dropna().empty
+            else None
+        )
+        en_yuksek = (
+            df_sinif["Toplam Net"].dropna().max()
+            if "Toplam Net" in df_sinif.columns and not df_sinif["Toplam Net"].dropna().empty
+            else None
+        )
+
+        s1, s2, s3, s4 = st.columns(4)
+        s1.metric("Sınava Giren Öğrenci", len(df_sinif))
+        s2.metric("Ortalama Net", net_ort if net_ort is not None else "-")
+        s3.metric("Ortalama Puan", puan_ort if puan_ort is not None else "-")
+        s4.metric("En Yüksek Net", en_yuksek if en_yuksek is not None else "-")
+
+        ders_ort_rows = []
+        for ders in DERS_LISTESI:
+          col_name = f"{ders} Net"
+          if col_name in df_sinif.columns:
+            seri = df_sinif[col_name].dropna()
+            ders_ort_rows.append({
+                "Ders": ders,
+                "Sınıf / Grup Ort. Net": (
+                    round(seri.mean(), 2) if not seri.empty else None
+                ),
+                "En Yüksek Net": seri.max() if not seri.empty else None,
+            })
+
+        if ders_ort_rows:
+          st.markdown("#### Ders Bazlı Sınıf / Grup Net Ortalamaları")
+          st.dataframe(
+              pd.DataFrame(ders_ort_rows),
+              use_container_width=True,
+              hide_index=True,
+          )
+
+        st.markdown("#### Sınıf / Grup Öğrenci Rapor Tablosu")
+        st.dataframe(df_sinif, use_container_width=True, hide_index=True)
+
+# =========================================================
+# SEKME 5: MANUEL ÖĞRENCİ EKLEME / GÜNCELLEME
 # =========================================================
 with tab_manuel:
   st.subheader("Manuel Öğrenci Ekle veya Güncelle (5–8. Sınıf)")
