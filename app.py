@@ -9,7 +9,7 @@ from pypdf import PdfReader
 import streamlit as st
 
 st.set_page_config(
-    page_title="Mehmet Akif İnan Ortaokulu - Deneme Takip Sistemi",
+    page_title="Mehmet Akif İnan Ortaokulu - 5-8. Sınıf Deneme Takip Sistemi",
     page_icon="📊",
     layout="wide",
 )
@@ -20,7 +20,7 @@ VARSAYILAN_EK_SUTUN_ADLARI = {
     "sutun_19": "Toplam Doğru",
     "sutun_20": "Toplam Yanlış",
     "sutun_21": "Toplam Net",
-    "sutun_22": "LGS Puanı",
+    "sutun_22": "Puan",
     "sutun_23": "Genel Sıra",
     "sutun_24": "İl Sıra",
     "sutun_25": "İlçe Sıra",
@@ -73,14 +73,23 @@ def deneme_sil(db: dict, deneme_adi: str) -> tuple[dict, int]:
 
 
 # ---------------------------------------------------------
-# NORMALİZASYON & ANAHTAR OLUŞTURMA
+# NORMALİZASYON & ANAHTAR OLUŞTURMA (5, 6, 7, 8. SINIFLAR)
 # ---------------------------------------------------------
 def normalize_sinif(sinif_str: str) -> str:
   s = re.sub(r"\s+", "", (sinif_str or "").upper())
-  m = re.match(r"^(\d+)-?([A-ZÇĞİÖŞÜ]+)$", s)
+  m = re.match(r"^([5-8])-?([A-ZÇĞİÖŞÜ]+)$", s)
   if m:
     return f"{m.group(1)}-{m.group(2)}"
+  m_genel = re.match(r"^(\d{1,2})-?([A-ZÇĞİÖŞÜ]+)$", s)
+  if m_genel:
+    return f"{m_genel.group(1)}-{m_genel.group(2)}"
   return s
+
+
+def get_kademe(sinif_str: str) -> str:
+  norm = normalize_sinif(sinif_str)
+  m = re.match(r"^(\d+)-", norm)
+  return f"{m.group(1)}. Sınıf" if m else "Diğer"
 
 
 def normalize_no(no_val) -> str:
@@ -102,16 +111,14 @@ def tr_to_float(val_str: str):
 
 
 def guzel_sutun_adi(ham_anahtar: str) -> str:
-  """Eski kayıtlardaki 'sutun_19' gibi anahtarları da okunabilir Türkçe adlara çevirir."""
   if ham_anahtar in VARSAYILAN_EK_SUTUN_ADLARI:
     return VARSAYILAN_EK_SUTUN_ADLARI[ham_anahtar]
   return ham_anahtar
 
 
 def detect_header_labels(full_lines: list[str]) -> list[str]:
-  """PDF başlık satırlarından 18 ders sütunu sonrası kalan sütun başlıklarını yakalamaya çalışır."""
   header_candidates = []
-  for idx, line in enumerate(full_lines[:25]):
+  for line in full_lines[:25]:
     upper = line.upper()
     if any(
         k in upper
@@ -137,7 +144,7 @@ def detect_header_labels(full_lines: list[str]) -> list[str]:
       ("TOPLAM DOĞRU", r"TOPLAM\s*(?:DOĞRU|D)\b"),
       ("TOPLAM YANLIŞ", r"TOPLAM\s*(?:YANLIŞ|Y)\b"),
       ("TOPLAM NET", r"TOPLAM\s*NET\b"),
-      ("LGS PUANI", r"(?:LGS\s*)?PUAN(?:I)?\b"),
+      ("PUAN", r"(?:LGS\s*)?PUAN(?:I)?\b"),
       ("GENEL SIRA", r"GENEL\s*(?:SIRA|DERECE)?\b"),
       ("İL SIRA", r"\bİL\s*(?:SIRA|DERECE)?\b"),
       ("İLÇE SIRA", r"İLÇE\s*(?:SIRA|DERECE)?\b"),
@@ -217,7 +224,7 @@ def extract_tum_degerler(
     if idx in used_indices:
       continue
     val = tr_to_float(raw)
-    if val is not None and 0.0 <= val <= 90.0 and ("," in raw or "." in raw):
+    if val is not None and 0.0 <= val <= 105.0 and ("," in raw or "." in raw):
       if toplam_net is None or val >= toplam_net:
         toplam_net = round(val, 2)
         net_idx = idx
@@ -244,11 +251,10 @@ def extract_tum_degerler(
       else None
   )
 
-  # 18 ders sütunu sonrası kalan sütunları gerçek isimleriyle eşleştir
   kalan_basliklar = [
       h
       for h in (detected_headers or [])
-      if h.upper() not in {"TOPLAM NET", "LGS PUANI", "PUANI"}
+      if h.upper() not in {"TOPLAM NET", "PUAN", "PUANI", "LGS PUANI"}
   ]
 
   diger_sayilar = {}
@@ -324,13 +330,13 @@ def parse_deneme_pdf_cached(file_bytes: bytes, file_name: str):
       r"^(?P<sira>\d{1,3})\s+"
       r"(?P<okul_no>\d{1,6})\s+"
       r"(?P<ad_soyad>[A-ZÇĞİÖŞÜa-zçğıöşü\s\.]+?)\s+"
-      r"(?P<sinif>\d{1,2}\s*-\s*[A-ZÇĞİÖŞÜa-zçğıöşü]{1,3})\s+"
+      r"(?P<sinif>[5-8]\s*-\s*[A-ZÇĞİÖŞÜa-zçğıöşü]{1,3})\s+"
       r"(?P<rest>.+)$"
   )
 
   pattern_2 = re.compile(
       r"^(?P<sira>\d{1,3})\s+"
-      r"(?P<sinif>\d{1,2}\s*-\s*[A-ZÇĞİÖŞÜa-zçğıöşü]{1,3})\s+"
+      r"(?P<sinif>[5-8]\s*-\s*[A-ZÇĞİÖŞÜa-zçğıöşü]{1,3})\s+"
       r"(?P<okul_no>\d{1,6})\s+"
       r"(?P<ad_soyad>[A-ZÇĞİÖŞÜa-zçğıöşü\s\.]+?)\s+"
       r"(?P<rest>.+)$"
@@ -355,6 +361,7 @@ def parse_deneme_pdf_cached(file_bytes: bytes, file_name: str):
 
     kayit = {
         "sinif": sinif,
+        "kademe": get_kademe(sinif),
         "okul_no": okul_no,
         "ad_soyad": ad_soyad,
         "toplam_dogru": degerler["toplam_dogru"],
@@ -406,6 +413,7 @@ def aktar_deneme_sonuclari(
   mevcut_ogrenci_sayisi = 0
   aktarilan_sonuc_sayisi = 0
   hatali_satirlar = []
+  kademe_dagilimi = {}
 
   for idx, row in enumerate(parsed_rows, start=1):
     sinif = normalize_sinif(row.get("sinif", ""))
@@ -418,11 +426,14 @@ def aktar_deneme_sonuclari(
       )
       continue
 
+    kademe = get_kademe(sinif)
+    kademe_dagilimi[kademe] = kademe_dagilimi.get(kademe, 0) + 1
     key = make_student_key(sinif, okul_no)
 
     if key not in ogrenciler:
       ogrenciler[key] = {
           "sinif": sinif,
+          "kademe": kademe,
           "okul_no": okul_no,
           "ad_soyad": ad_soyad if ad_soyad else f"ÖĞRENCİ {okul_no}",
           "olusturulma_tarihi": datetime.now().strftime("%Y-%m-%d %H:%M"),
@@ -431,6 +442,7 @@ def aktar_deneme_sonuclari(
       yeni_ogrenci_sayisi += 1
     else:
       mevcut_ogrenci_sayisi += 1
+      ogrenciler[key]["kademe"] = kademe
       if mevcut_isim_guncelle and ad_soyad:
         ogrenciler[key]["ad_soyad"] = ad_soyad
 
@@ -452,6 +464,7 @@ def aktar_deneme_sonuclari(
   denemeler[kaydedilecek_ad] = {
       "tarih": deneme_tarihi,
       "katilimci_sayisi": aktarilan_sonuc_sayisi,
+      "kademe_dagilimi": kademe_dagilimi,
       "aktarim_zamani": datetime.now().strftime("%Y-%m-%d %H:%M"),
   }
 
@@ -459,6 +472,7 @@ def aktar_deneme_sonuclari(
       "yeni_ogrenci": yeni_ogrenci_sayisi,
       "mevcut_ogrenci": mevcut_ogrenci_sayisi,
       "toplam_aktarilan": aktarilan_sonuc_sayisi,
+      "kademe_dagilimi": kademe_dagilimi,
       "hatali_sayisi": len(hatali_satirlar),
       "hatali_satirlar": hatali_satirlar,
   }
@@ -468,16 +482,18 @@ def aktar_deneme_sonuclari(
 # ---------------------------------------------------------
 # STREAMLIT ARAYÜZÜ
 # ---------------------------------------------------------
-st.title("📊 Mehmet Akif İnan Ortaokulu — Deneme Takip Programı")
+st.title(
+    "📊 Mehmet Akif İnan Ortaokulu — 5-8. Sınıf Deneme Takip Programı"
+)
 st.caption(
-    "Her denemenin kaydını saklayan, deneme silme destekli ve öğrenci"
-    " detaylarını tablo halinde sunan sistem"
+    "5, 6, 7 ve 8. sınıfların tüm deneme kayıtlarını saklayan, kademe/şube"
+    " filtreli ve öğrenci detaylarını tablo halinde sunan sistem"
 )
 
 db = load_db()
 
 tab_aktar, tab_ogrenciler, tab_denemeler, tab_manuel = st.tabs([
-    "📥 PDF Deneme Aktar",
+    "📥 PDF Deneme Aktar (5-8. Sınıf)",
     "👨‍🎓 Öğrenci İnceleme & Tüm Kayıtları",
     "📚 Kayıtlı Denemeler & Silme",
     "➕ Manuel Öğrenci / Kayıt",
@@ -487,7 +503,7 @@ tab_aktar, tab_ogrenciler, tab_denemeler, tab_manuel = st.tabs([
 # SEKME 1: PDF DENEME AKTARIMI
 # =========================================================
 with tab_aktar:
-  st.subheader("PDF Sınav Sonuç Belgesini İçe Aktar")
+  st.subheader("PDF Sınav Sonuç Belgesini İçe Aktar (5, 6, 7 ve 8. Sınıflar)")
   uploaded_pdf = st.file_uploader(
       "Deneme sınavı sonuç PDF dosyasını seçin", type=["pdf"]
   )
@@ -523,10 +539,17 @@ with tab_aktar:
 
     if not parsed_rows:
       st.error(
-          "PDF içerisinde standart öğrenci satırı bulunamadı. Dosya metin"
-          " tabanlı değil (taranmış görsel) olabilir."
+          "PDF içerisinde 5-8. sınıflara ait standart öğrenci satırı"
+          " bulunamadı. Dosya metin tabanlı değil (taranmış görsel) olabilir."
       )
     else:
+      kademe_filtre_secenekleri = ["Tümü"] + sorted(
+          {get_kademe(r["sinif"]) for r in parsed_rows}
+      )
+      secilen_onizleme_kademe = st.selectbox(
+          "Önizleme Kademe Filtresi", kademe_filtre_secenekleri
+      )
+
       preview_data = []
       yeni_sayac = 0
       mevcut_sayac = 0
@@ -540,7 +563,15 @@ with tab_aktar:
           yeni_sayac += 1
           durum = "🆕 Kaydı Yok (Otomatik Oluşturulacak)"
 
+        kademe = get_kademe(r["sinif"])
+        if (
+            secilen_onizleme_kademe != "Tümü"
+            and kademe != secilen_onizleme_kademe
+        ):
+          continue
+
         preview_data.append({
+            "Kademe": kademe,
             "Kayıt Durumu": durum,
             "Sınıf": r["sinif"],
             "Okul No": (
@@ -550,7 +581,7 @@ with tab_aktar:
             "Toplam D": r.get("toplam_dogru"),
             "Toplam Y": r.get("toplam_yanlis"),
             "Toplam Net": r.get("toplam_net"),
-            "LGS Puanı": r.get("puan"),
+            "Puan": r.get("puan"),
         })
 
       df_preview = pd.DataFrame(preview_data).sort_values(
@@ -558,7 +589,7 @@ with tab_aktar:
       )
 
       m1, m2, m3 = st.columns(3)
-      m1.metric("Tespit Edilen Öğrenci", len(df_preview))
+      m1.metric("Toplam Tespit Edilen Öğrenci", len(parsed_rows))
       m2.metric("Otomatik Oluşturulacak Yeni Öğrenci", yeni_sayac)
       m3.metric("Sistemde Kayıtlı Öğrenci", mevcut_sayac)
 
@@ -566,7 +597,7 @@ with tab_aktar:
       st.dataframe(df_preview, use_container_width=True, hide_index=True)
 
       if st.button(
-          "🚀 Tüm Sonuçları Aktar ve Eksik Öğrencileri Oluştur",
+          "🚀 Tüm Sınıfların Sonuçlarını Aktar ve Eksik Öğrencileri Oluştur",
           type="primary",
           use_container_width=True,
       ):
@@ -582,11 +613,14 @@ with tab_aktar:
               uzerine_yaz=uzerine_yaz_onay,
           )
           save_db(db)
+          dagilim_metni = ", ".join(
+              f"{k}: {v}" for k, v in ozet["kademe_dagilimi"].items()
+          )
           st.success(
-              f"**'{son_deneme_adi}'** olarak aktarım tamamlandı! Eski"
-              " denemeler korundu. "
-              f"**{ozet['yeni_ogrenci']}** yeni öğrenci kaydı oluşturuldu,"
-              f" **{ozet['mevcut_ogrenci']}** mevcut öğrenci eşleştirildi,"
+              f"**'{son_deneme_adi}'** olarak aktarım tamamlandı"
+              f" ({dagilim_metni}). **{ozet['yeni_ogrenci']}** yeni öğrenci"
+              " eklendi, "
+              f"**{ozet['mevcut_ogrenci']}** mevcut öğrenci eşleştirildi,"
               f" toplam **{ozet['toplam_aktarilan']}** sonuç kaydedildi."
           )
           st.rerun()
@@ -595,7 +629,7 @@ with tab_aktar:
 # SEKME 2: HER ÖĞRENCİYE BAKMA & TÜM DENEME KAYITLARI
 # =========================================================
 with tab_ogrenciler:
-  st.subheader("Öğrenci Bazlı Deneme Geçmişi İnceleme")
+  st.subheader("Öğrenci Bazlı Deneme Geçmişi İnceleme (5–8. Sınıflar)")
   ogrenciler = db.get("ogrenciler", {})
 
   if not ogrenciler:
@@ -604,17 +638,30 @@ with tab_ogrenciler:
         " sınavı yükleyebilirsiniz."
     )
   else:
-    f_col1, f_col2 = st.columns([1, 2])
+    f_col1, f_col2, f_col3 = st.columns([1, 1, 2])
     with f_col1:
-      siniflar = sorted({v["sinif"] for v in ogrenciler.values()})
-      secilen_sinif = st.selectbox("Şube Filtrele", ["Tümü"] + siniflar)
+      kademeler = ["Tümü"] + sorted(
+          {get_kademe(v["sinif"]) for v in ogrenciler.values()}
+      )
+      secilen_kademe = st.selectbox("Kademe Filtrele", kademeler)
     with f_col2:
+      sinif_kaynak = [
+          v["sinif"]
+          for v in ogrenciler.values()
+          if secilen_kademe == "Tümü" or get_kademe(v["sinif"]) == secilen_kademe
+      ]
+      siniflar = sorted(set(sinif_kaynak))
+      secilen_sinif = st.selectbox("Şube Filtrele", ["Tümü"] + siniflar)
+    with f_col3:
       arama_metni = st.text_input(
           "Öğrenci Ara (Ad Soyad veya Okul No)", placeholder="Örn: 145 veya Ahmet"
       )
 
     liste_rows = []
     for key, ogr in ogrenciler.items():
+      ogr_kademe = get_kademe(ogr["sinif"])
+      if secilen_kademe != "Tümü" and ogr_kademe != secilen_kademe:
+        continue
       if secilen_sinif != "Tümü" and ogr["sinif"] != secilen_sinif:
         continue
       if arama_metni.strip():
@@ -635,6 +682,7 @@ with tab_ogrenciler:
 
       liste_rows.append({
           "Anahtar": key,
+          "Kademe": ogr_kademe,
           "Sınıf": ogr["sinif"],
           "Okul No": (
               int(ogr["okul_no"])
@@ -688,7 +736,7 @@ with tab_ogrenciler:
                 "Toplam D": d_veri.get("toplam_dogru"),
                 "Toplam Y": d_veri.get("toplam_yanlis"),
                 "Toplam Net": d_veri.get("toplam_net"),
-                "LGS Puanı": d_veri.get("puan"),
+                "Puan": d_veri.get("puan"),
             }
             for ders_adi, d_detay in d_veri.get("dersler", {}).items():
               satir[f"{ders_adi} D"] = d_detay.get("D")
@@ -711,8 +759,8 @@ with tab_ogrenciler:
               st.markdown("**Denemelere Göre Toplam Net**")
               st.line_chart(df_gecmis.set_index("Deneme Adı")["Toplam Net"])
             with g_col2:
-              st.markdown("**Denemelere Göre LGS Puanı**")
-              st.line_chart(df_gecmis.set_index("Deneme Adı")["LGS Puanı"])
+              st.markdown("**Denemelere Göre Puan**")
+              st.line_chart(df_gecmis.set_index("Deneme Adı")["Puan"])
 
           st.markdown("#### 📋 Seçili Denemenin Ders ve Değer Tablosu")
           secilen_d_adi = st.selectbox(
@@ -734,7 +782,7 @@ with tab_ogrenciler:
                 "Toplam Yanlış", t_yanlis if t_yanlis is not None else "-"
             )
             om3.metric("Toplam Net", t_net if t_net is not None else "-")
-            om4.metric("LGS Puanı", t_puan if t_puan is not None else "-")
+            om4.metric("Puan", t_puan if t_puan is not None else "-")
 
             ders_tablo_rows = []
             for ders_adi, bilgi in d_detay_veri.get("dersler", {}).items():
@@ -787,9 +835,17 @@ with tab_denemeler:
           if kayit.get("puan") is not None:
             puanlar.append(kayit["puan"])
 
+      k_dag = d_meta.get("kademe_dagilimi", {})
+      k_ozet = (
+          ", ".join(f"{k}: {v}" for k, v in sorted(k_dag.items()))
+          if k_dag
+          else "-"
+      )
+
       deneme_ozet_rows.append({
           "Deneme Adı": d_adi,
           "Tarih": d_meta.get("tarih", "-"),
+          "Sınıflar": k_ozet,
           "Kayıtlı Öğrenci": len(puanlar) if puanlar else len(netler),
           "Ortalama Net": round(sum(netler) / len(netler), 2) if netler else None,
           "Ortalama Puan": (
@@ -833,11 +889,20 @@ with tab_denemeler:
         key="arsiv_deneme_select",
     )
     if secilen_arsiv_deneme:
+      arsiv_kademe_sec = st.selectbox(
+          "Arşiv Listesi Kademe Filtresi",
+          ["Tümü", "5. Sınıf", "6. Sınıf", "7. Sınıf", "8. Sınıf"],
+          key="arsiv_kademe_select",
+      )
       d_ogrenci_rows = []
       for ogr in ogrenciler.values():
+        ogr_kademe = get_kademe(ogr["sinif"])
+        if arsiv_kademe_sec != "Tümü" and ogr_kademe != arsiv_kademe_sec:
+          continue
         if secilen_arsiv_deneme in ogr.get("denemeler", {}):
           d_veri = ogr["denemeler"][secilen_arsiv_deneme]
           satir = {
+              "Kademe": ogr_kademe,
               "Sınıf": ogr["sinif"],
               "Okul No": (
                   int(ogr["okul_no"])
@@ -848,7 +913,7 @@ with tab_denemeler:
               "Toplam D": d_veri.get("toplam_dogru"),
               "Toplam Y": d_veri.get("toplam_yanlis"),
               "Toplam Net": d_veri.get("toplam_net"),
-              "LGS Puanı": d_veri.get("puan"),
+              "Puan": d_veri.get("puan"),
           }
           for ders_adi, d_detay in d_veri.get("dersler", {}).items():
             satir[f"{ders_adi} Net"] = d_detay.get("Net")
@@ -864,11 +929,11 @@ with tab_denemeler:
 # SEKME 4: MANUEL ÖĞRENCİ EKLEME / GÜNCELLEME
 # =========================================================
 with tab_manuel:
-  st.subheader("Manuel Öğrenci Ekle veya Güncelle")
+  st.subheader("Manuel Öğrenci Ekle veya Güncelle (5–8. Sınıf)")
   with st.form("manuel_ogrenci_form"):
     c1, c2, c3 = st.columns(3)
     with c1:
-      m_sinif = st.text_input("Sınıf / Şube (Örn: 8-A)")
+      m_sinif = st.text_input("Sınıf / Şube (Örn: 5-A, 6-B, 7-C, 8-A)")
     with c2:
       m_no = st.text_input("Okul No (Örn: 145)")
     with c3:
@@ -884,12 +949,15 @@ with tab_manuel:
         st.error("Sınıf, Okul No ve Ad Soyad alanlarının tamamı doldurulmalıdır.")
       else:
         key = make_student_key(s_norm, no_norm)
+        kademe = get_kademe(s_norm)
         if key in db["ogrenciler"]:
           db["ogrenciler"][key]["ad_soyad"] = ad_norm
+          db["ogrenciler"][key]["kademe"] = kademe
           mesaj = f"{s_norm} - {no_norm} kaydı güncellendi."
         else:
           db["ogrenciler"][key] = {
               "sinif": s_norm,
+              "kademe": kademe,
               "okul_no": no_norm,
               "ad_soyad": ad_norm,
               "olusturulma_tarihi": datetime.now().strftime("%Y-%m-%d %H:%M"),
