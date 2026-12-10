@@ -44,7 +44,6 @@ def save_db(db: dict) -> None:
 
 
 def deneme_sil(db: dict, deneme_adi: str) -> tuple[dict, int]:
-  """Belirtilen denemeyi arşivden ve tüm öğrenci kayıtlarından siler."""
   denemeler = db.setdefault("denemeler", {})
   ogrenciler = db.setdefault("ogrenciler", {})
 
@@ -374,8 +373,8 @@ def aktar_deneme_sonuclari(
 # ---------------------------------------------------------
 st.title("📊 Mehmet Akif İnan Ortaokulu — Deneme Takip Programı")
 st.caption(
-    "Her denemenin kaydını saklayan, deneme silme destekli ve her öğrenciyi"
-    " ayrı ayrı inceleyebileceğiniz sistem"
+    "Her denemenin kaydını saklayan, deneme silme destekli ve öğrenci"
+    " detaylarını tablo halinde sunan sistem"
 )
 
 db = load_db()
@@ -618,12 +617,47 @@ with tab_ogrenciler:
               st.markdown("**Denemelere Göre LGS Puanı**")
               st.line_chart(df_gecmis.set_index("Deneme Adı")["LGS Puanı"])
 
+          st.markdown("#### 📋 Seçili Denemenin Ders ve Değer Tablosu")
           secilen_d_adi = st.selectbox(
-              "Bu Öğrencinin Tek Bir Denemesini Detaylı Gör",
+              "Deneme Seçin",
               list(ogr_denemeleri.keys()),
+              key="ogrenci_tek_deneme_select",
           )
           if secilen_d_adi:
-            st.json(ogr_denemeleri[secilen_d_adi])
+            d_detay_veri = ogr_denemeleri[secilen_d_adi]
+
+            om1, om2, om3, om4 = st.columns(4)
+            om1.metric("Toplam Doğru", d_detay_veri.get("toplam_dogru") ?? "-")
+            om2.metric("Toplam Yanlış", d_detay_veri.get("toplam_yanlis") ?? "-")
+            om3.metric("Toplam Net", d_detay_veri.get("toplam_net") ?? "-")
+            om4.metric("LGS Puanı", d_detay_veri.get("puan") ?? "-")
+
+            ders_tablo_rows = []
+            for ders_adi, bilgi in d_detay_veri.get("dersler", {}).items():
+              ders_tablo_rows.append({
+                  "Ders": ders_adi,
+                  "Doğru (D)": bilgi.get("D"),
+                  "Yanlış (Y)": bilgi.get("Y"),
+                  "Net": bilgi.get("Net"),
+                  "Başarı (%)": bilgi.get("Basari_Yuzde"),
+              })
+
+            if ders_tablo_rows:
+              st.dataframe(
+                  pd.DataFrame(ders_tablo_rows),
+                  use_container_width=True,
+                  hide_index=True,
+              )
+
+            ek_degerler = d_detay_veri.get("ek_degerler", {})
+            if ek_degerler:
+              ek_rows = [
+                  {"Alan / Sütun": k, "Değer": v} for k, v in ek_degerler.items()
+              ]
+              st.markdown("**Diğer Sayısal / Sütun Değerleri**")
+              st.dataframe(
+                  pd.DataFrame(ek_rows), use_container_width=True, hide_index=True
+              )
 
 # =========================================================
 # SEKME 3: KAYITLI DENEMELER ARŞİVİ & DENEME SİLME
