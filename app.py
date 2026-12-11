@@ -124,7 +124,16 @@ def df_to_html_table(df: pd.DataFrame) -> str:
   headers = []
   for col in temiz_df.columns:
     col_str = str(col)
-    cls = ' class="col-uzun"' if col_str in {"Deneme Adı", "Ad Soyad"} else ""
+    cls = (
+        ' class="col-uzun"'
+        if col_str in {
+            "Deneme Adı",
+            "Ad Soyad",
+            "Düşen Dersler",
+            "Yükselen Dersler",
+        }
+        else ""
+    )
     headers.append(f"<th{cls}>{html.escape(col_str)}</th>")
 
   rows_html = []
@@ -132,7 +141,16 @@ def df_to_html_table(df: pd.DataFrame) -> str:
     cells = []
     for col in temiz_df.columns:
       col_str = str(col)
-      cls = ' class="col-uzun"' if col_str in {"Deneme Adı", "Ad Soyad"} else ""
+      cls = (
+          ' class="col-uzun"'
+          if col_str in {
+              "Deneme Adı",
+              "Ad Soyad",
+              "Düşen Dersler",
+              "Yükselen Dersler",
+          }
+          else ""
+      )
       cells.append(f"<td{cls}>{html.escape(str(row[col]))}</td>")
     rows_html.append(f"<tr>{''.join(cells)}</tr>")
 
@@ -188,10 +206,7 @@ def rapor_tam_belge_olustur(icerik_html: str) -> str:
 def yazdir_rapor_butonu_goster(
     rapor_icerik_html: str | None = None, anahtar_ek: str = ""
 ):
-  """
-    rapor_icerik_html verilirse seçili raporu yatay A4 düzeninde temiz bir iframe üzerinden yazdırır
-    ve HTML olarak indirir.
-    """
+  """Seçili raporu yatay A4 düzeninde temiz bir iframe üzerinden yazdırır ve HTML olarak indirir."""
   if not rapor_icerik_html:
     return
 
@@ -1197,10 +1212,10 @@ with tab_denemeler:
         st.dataframe(df_d_ogr, use_container_width=True, hide_index=True)
 
 # =========================================================
-# SEKME 4: BİREYSEL & SINIF BAZLI RAPORLAR (+ YATAY YAZDIR)
+# SEKME 4: BİREYSEL, SINIF, DÜŞÜŞ & YÜKSELİŞ RAPORLARI
 # =========================================================
 with tab_raporlar:
-  st.subheader("Bireysel ve Sınıf Bazlı Deneme Raporları")
+  st.subheader("Bireysel, Sınıf, Düşüş ve Yükseliş Deneme Raporları")
   ogrenciler = db.get("ogrenciler", {})
   denemeler = db.get("denemeler", {})
 
@@ -1211,7 +1226,12 @@ with tab_raporlar:
   else:
     rapor_turu = st.radio(
         "Rapor Türü Seçin",
-        ["👤 Bireysel Öğrenci Raporu", "🏫 Sınıf / Şube Bazlı Rapor"],
+        [
+            "👤 Bireysel Öğrenci Raporu",
+            "🏫 Sınıf / Şube Bazlı Rapor",
+            "📉 Düşüş Yaşayan Öğrenci Raporu",
+            "📈 Yükseliş Gösteren Öğrenci Raporu",
+        ],
         horizontal=True,
     )
     st.divider()
@@ -1386,7 +1406,6 @@ with tab_raporlar:
             + df_to_html_table(df_bireysel_tablo)
         )
 
-        # Üst yazdır / HTML indir alanı
         yazdir_rapor_butonu_goster(bireysel_html, "bireysel_ust")
 
         k1, k2, k3, k4, k5 = st.columns(5)
@@ -1406,13 +1425,12 @@ with tab_raporlar:
             df_bireysel_tablo, use_container_width=True, hide_index=True
         )
 
-        # Alt yazdır / HTML indir alanı
         yazdir_rapor_butonu_goster(bireysel_html, "bireysel_alt")
 
     # -----------------------------------------------------
     # B) SINIF / ŞUBE BAZLI RAPOR (Sınıf -> Şube -> Deneme)
     # -----------------------------------------------------
-    else:
+    elif rapor_turu == "🏫 Sınıf / Şube Bazlı Rapor":
       r_col1, r_col2, r_col3 = st.columns([1, 1, 2])
       with r_col1:
         s_kademe_secenekleri = sorted(
@@ -1548,7 +1566,6 @@ with tab_raporlar:
             + df_to_html_table(df_sinif)
         )
 
-        # Üst yazdır / HTML indir alanı
         yazdir_rapor_butonu_goster(sinif_html, "sinif_ust")
 
         s1, s2, s3, s4 = st.columns(4)
@@ -1563,8 +1580,239 @@ with tab_raporlar:
         st.markdown("#### Sınıf / Grup Öğrenci Rapor Tablosu")
         st.dataframe(df_sinif, use_container_width=True, hide_index=True)
 
-        # Alt yazdır / HTML indir alanı
         yazdir_rapor_butonu_goster(sinif_html, "sinif_alt")
+
+    # -----------------------------------------------------
+    # C & D) DÜŞÜŞ YAŞAYAN / YÜKSELİŞ GÖSTEREN ÖĞRENCİ RAPORU
+    # -----------------------------------------------------
+    else:
+      dusus_modu = rapor_turu == "📉 Düşüş Yaşayan Öğrenci Raporu"
+      deneme_adlari_sirali = list(denemeler.keys())
+
+      if len(deneme_adlari_sirali) < 2:
+        st.info(
+            "Düşüş veya yükseliş analizi yapabilmek için sistemde en az **2"
+            " farklı deneme** kayıtlı olmalıdır."
+        )
+      else:
+        f1, f2, f3, f4 = st.columns([1, 1, 1.5, 1.5])
+        with f1:
+          dy_kademeler = ["Tümü"] + sorted(
+              {get_kademe(v["sinif"]) for v in ogrenciler.values()}
+          )
+          sec_dy_kademe = st.selectbox(
+              "1. Sınıf Seçin", dy_kademeler, key="dy_kademe"
+          )
+        with f2:
+          if sec_dy_kademe == "Tümü":
+            dy_subeler = ["Tüm Şubeler"] + sorted(
+                {v["sinif"] for v in ogrenciler.values()}
+            )
+          else:
+            dy_subeler = ["Tüm Şubeler"] + sorted({
+                v["sinif"]
+                for v in ogrenciler.values()
+                if get_kademe(v["sinif"]) == sec_dy_kademe
+            })
+          sec_dy_sube = st.selectbox("2. Şube Seçin", dy_subeler, key="dy_sube")
+        with f3:
+          varsayilan_onceki_idx = max(0, len(deneme_adlari_sirali) - 2)
+          onceki_deneme = st.selectbox(
+              "3. Referans (Önceki) Deneme",
+              deneme_adlari_sirali,
+              index=varsayilan_onceki_idx,
+              key="dy_onceki_deneme",
+          )
+        with f4:
+          varsayilan_sonraki_idx = len(deneme_adlari_sirali) - 1
+          sonraki_deneme = st.selectbox(
+              "4. Karşılaştırılan (Sonraki) Deneme",
+              deneme_adlari_sirali,
+              index=varsayilan_sonraki_idx,
+              key="dy_sonraki_deneme",
+          )
+
+        e_col1, e_col2 = st.columns([1, 2])
+        with e_col1:
+          min_fark_esigi = st.number_input(
+              "En Az Net Değişimi Eşiği (0 = tümü)",
+              min_value=0.0,
+              max_value=100.0,
+              value=0.0,
+              step=0.25,
+              key="dy_esik",
+          )
+        with e_col2:
+          olcut_secimi = st.selectbox(
+              "Değişim Ölçütü",
+              ["Toplam Net Değişimi", "Puan Değişimi"],
+              key="dy_olcut",
+          )
+
+        if onceki_deneme == sonraki_deneme:
+          st.warning(
+              "Karşılaştırma için birbirinden farklı iki deneme seçin."
+          )
+        else:
+          analiz_satirlari = []
+          for ogr in ogrenciler.values():
+            if sec_dy_kademe != "Tümü" and get_kademe(ogr["sinif"]) != sec_dy_kademe:
+              continue
+            if sec_dy_sube != "Tüm Şubeler" and ogr["sinif"] != sec_dy_sube:
+              continue
+
+            ogr_den = ogr.get("denemeler", {})
+            if onceki_deneme not in ogr_den or sonraki_deneme not in ogr_den:
+              continue
+
+            v1 = ogr_den[onceki_deneme]
+            v2 = ogr_den[sonraki_deneme]
+
+            net1 = v1.get("toplam_net")
+            net2 = v2.get("toplam_net")
+            puan1 = v1.get("puan")
+            puan2 = v2.get("puan")
+
+            if net1 is None or net2 is None:
+              continue
+
+            net_fark = round(float(net2) - float(net1), 2)
+            puan_fark = (
+                round(float(puan2) - float(puan1), 3)
+                if puan1 is not None and puan2 is not None
+                else None
+            )
+
+            secilen_fark = (
+                net_fark if olcut_secimi == "Toplam Net Değişimi" else puan_fark
+            )
+            if secilen_fark is None:
+              continue
+
+            if dusus_modu:
+              kosul_saglandi = secilen_fark < 0 and abs(secilen_fark) >= float(
+                  min_fark_esigi
+              )
+            else:
+              kosul_saglandi = secilen_fark > 0 and secilen_fark >= float(
+                  min_fark_esigi
+              )
+
+            if not kosul_saglandi:
+              continue
+
+            ders_degisim_notlari = []
+            for ders in DERS_LISTESI:
+              dn1 = v1.get("dersler", {}).get(ders, {}).get("Net")
+              dn2 = v2.get("dersler", {}).get(ders, {}).get("Net")
+              if dn1 is not None and dn2 is not None:
+                dfark = round(float(dn2) - float(dn1), 2)
+                if dusus_modu and dfark < 0:
+                  ders_degisim_notlari.append(f"{ders} ({dfark})")
+                elif not dusus_modu and dfark > 0:
+                  ders_degisim_notlari.append(f"{ders} (+{dfark})")
+
+            satir = {
+                "Sınıf": ogr["sinif"],
+                "Okul No": (
+                    int(ogr["okul_no"])
+                    if str(ogr["okul_no"]).isdigit()
+                    else ogr["okul_no"]
+                ),
+                "Ad Soyad": ogr["ad_soyad"],
+                f"Önceki Net ({onceki_deneme[:16]})": net1,
+                f"Sonraki Net ({sonraki_deneme[:16]})": net2,
+                "Net Değişimi": (
+                    f"+{net_fark}" if net_fark > 0 else str(net_fark)
+                ),
+                "Önceki Puan": puan1,
+                "Sonraki Puan": puan2,
+                "Puan Değişimi": (
+                    (f"+{puan_fark}" if puan_fark > 0 else str(puan_fark))
+                    if puan_fark is not None
+                    else "-"
+                ),
+                (
+                    "Düşen Dersler" if dusus_modu else "Yükselen Dersler"
+                ): ", ".join(ders_degisim_notlari) if ders_degisim_notlari else "-",
+                "_siralama_fark": secilen_fark,
+            }
+            analiz_satirlari.append(satir)
+
+          if not analiz_satirlari:
+            durum_adi = "düşüş yaşayan" if dusus_modu else "yükseliş gösteren"
+            st.warning(
+                f"Seçilen kriterlere uygun {durum_adi} öğrenci bulunamadı."
+            )
+          else:
+            df_dy = pd.DataFrame(analiz_satirlari)
+            # Düşüşte en çok düşen en üstte (artan fark); yükselişte en çok artan en üstte (azalan fark)
+            df_dy = df_dy.sort_values(
+                by="_siralama_fark", ascending=dusus_modu
+            ).reset_index(drop=True)
+            df_dy.insert(0, "Sıra", df_dy.index + 1)
+            ortalama_fark = round(df_dy["_siralama_fark"].mean(), 2)
+            en_buyuk_fark = (
+                df_dy["_siralama_fark"].min()
+                if dusus_modu
+                else df_dy["_siralama_fark"].max()
+            )
+            df_dy_gosterim = df_dy.drop(columns=["_siralama_fark"])
+
+            rapor_baslik = (
+                "Düşüş Yaşayan Öğrenci Raporu"
+                if dusus_modu
+                else "Yükseliş Gösteren Öğrenci Raporu"
+            )
+            en_buyuk_etiket = (
+                "En Fazla Düşüş" if dusus_modu else "En Fazla Yükseliş"
+            )
+            rapor_tarihi = datetime.now().strftime("%d.%m.%Y %H:%M")
+
+            dy_html = (
+                '<div class="yazdir-baslik-satiri">'
+                "<div>"
+                f"<h3>{html.escape(rapor_baslik)} —"
+                f" {html.escape(sec_dy_sube)}</h3>"
+                f"<div>Karşılaştırma:"
+                f" <strong>{html.escape(onceki_deneme)}</strong> →"
+                f" <strong>{html.escape(sonraki_deneme)}</strong> |"
+                f" Ölçüt: <strong>{html.escape(olcut_secimi)}</strong></div>"
+                "</div>"
+                f'<div style="font-size:12px; color:#4b5563;">Rapor Tarihi: {rapor_tarihi}</div>'
+                "</div>"
+                '<div class="yazdir-ozet-grid">'
+                '<div class="yazdir-kart"><div class="yazdir-kart-baslik">Listelenen'
+                ' Öğrenci</div><div'
+                f' class="yazdir-kart-deger">{len(df_dy_gosterim)}</div></div>'
+                '<div class="yazdir-kart"><div class="yazdir-kart-baslik">Ortalama'
+                ' Fark</div><div'
+                f' class="yazdir-kart-deger">{ortalama_fark}</div></div>'
+                '<div class="yazdir-kart"><div'
+                f' class="yazdir-kart-baslik">{html.escape(en_buyuk_etiket)}</div><div'
+                f' class="yazdir-kart-deger">{en_buyuk_fark}</div></div>'
+                "</div>"
+                f"<h4>{html.escape(rapor_baslik)} Tablosu</h4>"
+                + df_to_html_table(df_dy_gosterim)
+            )
+
+            yazdir_rapor_butonu_goster(
+                dy_html, "dusus_ust" if dusus_modu else "yukselis_ust"
+            )
+
+            m1, m2, m3 = st.columns(3)
+            m1.metric("Listelenen Öğrenci", len(df_dy_gosterim))
+            m2.metric("Ortalama Fark", ortalama_fark)
+            m3.metric(en_buyuk_etiket, en_buyuk_fark)
+
+            st.markdown(f"#### {rapor_baslik} Tablosu")
+            st.dataframe(
+                df_dy_gosterim, use_container_width=True, hide_index=True
+            )
+
+            yazdir_rapor_butonu_goster(
+                dy_html, "dusus_alt" if dusus_modu else "yukselis_alt"
+            )
 
 # =========================================================
 # SEKME 5: MANUEL ÖĞRENCİ EKLEME / GÜNCELLEME
