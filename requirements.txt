@@ -1,5 +1,6 @@
-streamlit>=1.38.0
-pandas>=2.2.0
-pdfplumber>=0.11.0
-reportlab>=4.2.0
-openpyxl>=3.1.2
+streamlit
+pandas
+pdfplumber
+reportlab
+openpyxl
+xlrd
