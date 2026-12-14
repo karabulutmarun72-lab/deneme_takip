@@ -27,7 +27,7 @@ from reportlab.platypus import (
 # 1. SAYFA, KALICILIK VE TÜRKÇE FONT AYARLARI
 # ---------------------------------------------------------
 st.set_page_config(
-    page_title="Mehmet Akif İnan Ortaokulu — Deneme & Dönem Takip",
+    page_title="Deneme Takip & Sınav Takip",
     page_icon="📈",
     layout="wide",
 )
@@ -247,7 +247,7 @@ def analyze_student_series(puanlar: list):
 
 
 def build_deneme_summary_df(df_scope: pd.DataFrame) -> pd.DataFrame:
-    """Seçili kapsam (sınıf/şube/öğrenci) için trend, gelişim/düşüş ve uyarı tablosu üretir."""
+    """Seçili kapsam için trend, gelişim/düşüş ve uyarı tablosu üretir."""
     if df_scope.empty:
         return pd.DataFrame()
 
@@ -280,6 +280,7 @@ def build_deneme_summary_df(df_scope: pd.DataFrame) -> pd.DataFrame:
                 "En Düşük": stats["en_dusuk"],
                 "Eğilim": stats["egilim"],
                 "Erken Uyarı": stats["uyari"],
+                "_ard_dusus": stats["ardisik_dusus"],
             }
         )
 
@@ -326,7 +327,7 @@ def build_deneme_pivot_df(df_scope: pd.DataFrame) -> pd.DataFrame:
 
 
 def df_to_excel_bytes(sheets_dict: dict) -> bytes:
-    """Birden fazla sayfayı (sheet) tek bir Excel (.xlsx) dosyasına çevirir."""
+    """Birden fazla sayfayı tek bir Excel (.xlsx) dosyasına çevirir."""
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine="openpyxl") as writer:
         for sheet_name, df_item in sheets_dict.items():
@@ -373,7 +374,7 @@ def create_landscape_df_pdf(df: pd.DataFrame, baslik: str, alt_baslik: str) -> b
     if df is None or df.empty:
         elements.append(Paragraph("Gösterilecek kayıt bulunamadı.", c_style))
     else:
-        cols = list(df.columns)
+        cols = [c for c in df.columns if not str(c).startswith("_")]
         data = [[Paragraph(str(c), h_style) for c in cols]]
         for _, r in df.iterrows():
             data.append([Paragraph(str(r[c]), c_style) for c in cols])
@@ -516,7 +517,7 @@ def create_student_deneme_karne_pdf(
 
 
 # ---------------------------------------------------------
-# 4. E-OKUL DÖNEM SINAVLARI YARDIMCI FONKSİYONLARI
+# 4. E-OKUL SINAV TAKİP YARDIMCI FONKSİYONLARI
 # ---------------------------------------------------------
 HEADER_RE = re.compile(
     r"(\d{4}-\d{4})\s+DERS\s+YILI\s+(.+?)\s+DERSİ\s+(\d+)\.\s*Sınıf\s*/\s*([A-ZÇĞİÖŞÜ])\s*Şubesi",
@@ -637,7 +638,7 @@ def merge_exam_into_state(donem: str, sinav: str, uploaded_bytes: bytes):
         "ogrenci_sayisi": len(parsed_ogrenciler),
         "guncelleme": datetime.now().strftime("%H:%M:%S"),
     }
-    return True, f"{donem} - {sinav} verileri başarıyla eklendi/güncellendi."
+    return True, f"{donem} - {sinav} verileri eklendi/güncellendi."
 
 
 def calc_term_average(s1: dict, s2: dict, ders: str):
@@ -691,7 +692,15 @@ def get_student_full_table(sinif_dersleri: dict, ogrenciler: dict, sinif: int, s
     return pd.DataFrame(rows)
 
 
-def create_individual_pdf(sinif_dersleri: dict, ogrenciler: dict, sinif: int, sube: str, hedef_ogrencileri: list, kurum_adi: str, egitim_yili: str) -> bytes:
+def create_individual_pdf(
+    sinif_dersleri: dict,
+    ogrenciler: dict,
+    sinif: int,
+    sube: str,
+    hedef_ogrencileri: list,
+    kurum_adi: str,
+    egitim_yili: str,
+) -> bytes:
     if not hedef_ogrencileri:
         hedef_ogrencileri = []
     elif isinstance(hedef_ogrencileri, dict):
@@ -813,7 +822,7 @@ def create_individual_pdf(sinif_dersleri: dict, ogrenciler: dict, sinif: int, su
 
 
 # ---------------------------------------------------------
-# 5. SESSION STATE VE ANA ARAYÜZ
+# 5. SESSION STATE VE ANA EKRAN
 # ---------------------------------------------------------
 if "sinif_dersleri" not in st.session_state:
     st.session_state["sinif_dersleri"] = {}
@@ -827,91 +836,103 @@ if "deneme_store" not in st.session_state:
     st.session_state["deneme_store"] = load_deneme_store()
 
 with st.sidebar:
-    st.header("⚙️ Kurum ve Modül Ayarları")
+    st.header("⚙️ Kurum ve Kayıt Ayarları")
     kurum_adi = st.text_input("Okul / Kurum Adı", value="MEHMET AKİF İNAN ORTAOKULU")
-    ana_modul = st.radio(
-        "Modül Seçin",
-        options=["📈 Deneme Takip Sistemi", "📘 E-Okul Dönem Sınavları"],
+
+    st.divider()
+    st.subheader("📥 Deneme Kaydı Ekle")
+    deneme_adi = st.text_input("Deneme Adı", value="Deneme-1")
+    deneme_tarihi = st.text_input("Uygulama Tarihi", value=datetime.now().strftime("%Y-%m-%d"))
+    deneme_file = st.file_uploader(
+        "Deneme Dosyası (CSV, XLSX, PDF)",
+        type=["csv", "xlsx", "xls", "pdf"],
+        key="deneme_uploader",
     )
-
-st.title("📊 Mehmet Akif İnan Ortaokulu — Sınav ve Deneme Takip")
-
-# =========================================================
-# MODÜL 1: DENEME TAKİP SİSTEMİ
-# =========================================================
-if ana_modul == "📈 Deneme Takip Sistemi":
-    st.caption(
-        "Ayrı deneme kayıtları, net/puan trendleri, ardışık düşüş/yükseliş erken uyarıları, bireysel gelişim karneleri, sınıf özetleri ve PDF/Excel çıktıları"
-    )
-
-    with st.sidebar:
-        st.divider()
-        st.subheader("📥 Deneme Kaydı Ekle")
-        deneme_adi = st.text_input("Deneme Adı", value="Deneme-1")
-        deneme_tarihi = st.text_input("Uygulama Tarihi", value=datetime.now().strftime("%Y-%m-%d"))
-        deneme_file = st.file_uploader(
-            "Deneme Dosyası (CSV, XLSX, PDF)",
-            type=["csv", "xlsx", "xls", "pdf"],
-            key="deneme_uploader",
-        )
-        if deneme_file is not None and st.button("➕ Dosyadaki Kayıtları Ekle"):
-            new_recs = parse_deneme_upload(deneme_file, deneme_adi, deneme_tarihi)
-            if new_recs:
-                st.session_state["deneme_store"]["records"].extend(new_recs)
-                save_deneme_store(st.session_state["deneme_store"])
-                st.success(f"{len(new_recs)} kayıt eklendi.")
-            else:
-                st.warning("Dosyadan geçerli satır çıkarılamadı.")
-
-        with st.expander("✍️ Tek Öğrenci Kaydı Gir"):
-            m_sinif = st.text_input("Sınıf", value="8", key="m_sinif")
-            m_sube = st.text_input("Şube", value="A", key="m_sube")
-            m_no = st.text_input("Okul No", value="", key="m_no")
-            m_ad = st.text_input("Adı Soyadı", value="", key="m_ad")
-            m_puan = st.number_input("Puan / Net", min_value=-100.0, max_value=500.0, value=0.0, step=0.25, key="m_puan")
-            if st.button("Kaydet", key="m_save"):
-                if m_ad.strip():
-                    st.session_state["deneme_store"]["records"].append(
-                        {
-                            "deneme_adi": deneme_adi.strip(),
-                            "tarih": deneme_tarihi,
-                            "sinif": m_sinif.strip(),
-                            "sube": m_sube.strip().upper(),
-                            "okul_no": m_no.strip() or "-",
-                            "ad_soyad": m_ad.strip().upper(),
-                            "puan": float(m_puan),
-                        }
-                    )
-                    save_deneme_store(st.session_state["deneme_store"])
-                    st.success("Öğrenci kaydı eklendi.")
-
-        if st.button("🗑️ Tüm Deneme Verilerini Temizle"):
-            st.session_state["deneme_store"] = {"records": []}
+    if deneme_file is not None and st.button("➕ Dosyadaki Kayıtları Ekle"):
+        new_recs = parse_deneme_upload(deneme_file, deneme_adi, deneme_tarihi)
+        if new_recs:
+            st.session_state["deneme_store"]["records"].extend(new_recs)
             save_deneme_store(st.session_state["deneme_store"])
-            st.rerun()
+            st.success(f"{len(new_recs)} deneme kaydı eklendi.")
+        else:
+            st.warning("Dosyadan geçerli satır çıkarılamadı.")
 
+    with st.expander("✍️ Tek Öğrenci Deneme Kaydı"):
+        m_sinif = st.text_input("Sınıf", value="8", key="m_sinif")
+        m_sube = st.text_input("Şube", value="A", key="m_sube")
+        m_no = st.text_input("Okul No", value="", key="m_no")
+        m_ad = st.text_input("Adı Soyadı", value="", key="m_ad")
+        m_puan = st.number_input("Puan / Net", min_value=-100.0, max_value=500.0, value=0.0, step=0.25, key="m_puan")
+        if st.button("Kaydet", key="m_save"):
+            if m_ad.strip():
+                st.session_state["deneme_store"]["records"].append(
+                    {
+                        "deneme_adi": deneme_adi.strip(),
+                        "tarih": deneme_tarihi,
+                        "sinif": m_sinif.strip(),
+                        "sube": m_sube.strip().upper(),
+                        "okul_no": m_no.strip() or "-",
+                        "ad_soyad": m_ad.strip().upper(),
+                        "puan": float(m_puan),
+                    }
+                )
+                save_deneme_store(st.session_state["deneme_store"])
+                st.success("Öğrenci deneme kaydı eklendi.")
+
+    if st.button("🗑️ Tüm Deneme Verilerini Temizle"):
+        st.session_state["deneme_store"] = {"records": []}
+        save_deneme_store(st.session_state["deneme_store"])
+        st.rerun()
+
+    st.divider()
+    st.subheader("📥 Sınav Takip PDF Ekle")
+    sec_donem = st.selectbox("Dönem Seçin", ["1. Dönem", "2. Dönem"], key="d_sec")
+    sec_sinav = st.selectbox("Sınav Seçin", ["1. Sınav", "2. Sınav"], key="s_sec")
+    uploaded_pdf = st.file_uploader(
+        f"{sec_donem} - {sec_sinav} PDF",
+        type=["pdf"],
+        key=f"uploader_{sec_donem}_{sec_sinav}",
+    )
+    if uploaded_pdf is not None:
+        file_sig = f"{sec_donem}_{sec_sinav}_{uploaded_pdf.name}_{uploaded_pdf.size}"
+        if st.session_state.get("last_processed_sig") != file_sig:
+            ok, msg = merge_exam_into_state(sec_donem, sec_sinav, uploaded_pdf.getvalue())
+            st.session_state["last_processed_sig"] = file_sig
+            if ok:
+                st.success(msg)
+            else:
+                st.error(msg)
+
+st.title("📊 Deneme Takip & Sınav Takip")
+
+ana_sekme_deneme, ana_sekme_sinav = st.tabs(["📈 Deneme Takip", "📘 Sınav Takip"])
+
+# ---------------------------------------------------------
+# ANA BAŞLIK 1: DENEME TAKİP
+# ---------------------------------------------------------
+with ana_sekme_deneme:
     records = st.session_state["deneme_store"].get("records", [])
     if not records:
         st.info(
-            "Henüz kayıtlı deneme verisi yok. Sol menüden **CSV / XLSX / PDF** yükleyebilir veya tek öğrenci kaydı ekleyebilirsin."
+            "Henüz kayıtlı deneme sınavı yok. Sol menüden **CSV / XLSX / PDF** yükleyebilir veya tek öğrenci deneme kaydı girebilirsin."
         )
     else:
         df_all = pd.DataFrame(records)
 
         f1, f2, f3, f4 = st.columns(4)
         deneme_opts = ["Tümü"] + list(dict.fromkeys(df_all["deneme_adi"].astype(str).tolist()))
-        f_deneme = f1.selectbox("Deneme Filtresi", deneme_opts)
+        f_deneme = f1.selectbox("Deneme Filtresi", deneme_opts, key="f_deneme")
 
         sinif_opts = ["Tümü"] + sorted(df_all["sinif"].astype(str).unique().tolist())
-        f_sinif = f2.selectbox("Sınıf Filtresi", sinif_opts)
+        f_sinif = f2.selectbox("Sınıf Filtresi", sinif_opts, key="f_sinif")
 
         df_s = df_all if f_sinif == "Tümü" else df_all[df_all["sinif"].astype(str) == f_sinif]
         sube_opts = ["Tümü"] + sorted(df_s["sube"].astype(str).unique().tolist())
-        f_sube = f3.selectbox("Şube Filtresi", sube_opts)
+        f_sube = f3.selectbox("Şube Filtresi", sube_opts, key="f_sube")
 
         df_sb = df_s if f_sube == "Tümü" else df_s[df_s["sube"].astype(str) == f_sube]
         ogr_opts = ["Tümü"] + sorted(df_sb["ad_soyad"].astype(str).unique().tolist())
-        f_ogr = f4.selectbox("Öğrenci Filtresi", ogr_opts)
+        f_ogr = f4.selectbox("Öğrenci Filtresi", ogr_opts, key="f_ogr")
 
         df_trend_base = df_sb if f_ogr == "Tümü" else df_sb[df_sb["ad_soyad"].astype(str) == f_ogr]
         df_deneme_view = (
@@ -936,25 +957,44 @@ if ana_modul == "📈 Deneme Takip Sistemi":
             if not df_summary.empty:
                 m1, m2, m3, m4 = st.columns(4)
                 m1.metric("İncelenen Öğrenci", len(df_summary))
-                m2.metric("Artan / Yükseliş", int((df_summary["Eğilim"].isin(["Artan (Gelişim)", "Ardışık Yükseliş"])).sum()))
-                m3.metric("Azalan / Düşüş", int((df_summary["Eğilim"].isin(["Azalan (Düşüş)", "Ardışık Düşüş"])).sum()))
-                m4.metric("Ardışık Düşüş Uyarısı", int((df_summary["ardisik_dusus"] >= 2 if "ardisik_dusus" in df_summary.columns else df_summary["Eğilim"] == "Ardışık Düşüş").sum()))
+                m2.metric(
+                    "Artan / Yükseliş",
+                    int(df_summary["Eğilim"].isin(["Artan (Gelişim)", "Ardışık Yükseliş"]).sum()),
+                )
+                m3.metric(
+                    "Azalan / Düşüş",
+                    int(df_summary["Eğilim"].isin(["Azalan (Düşüş)", "Ardışık Düşüş"]).sum()),
+                )
+                m4.metric(
+                    "Ardışık Düşüş Uyarısı",
+                    int((df_summary["_ard_dusus"] >= 2).sum()),
+                )
 
                 egilim_filtre = st.selectbox(
                     "Eğilim / Uyarı Filtresi",
-                    ["Tümü", "Ardışık Düşüş", "Azalan (Düşüş)", "Ardışık Yükseliş", "Artan (Gelişim)", "Sabit", "İlk Deneme"],
+                    [
+                        "Tümü",
+                        "Ardışık Düşüş",
+                        "Azalan (Düşüş)",
+                        "Ardışık Yükseliş",
+                        "Artan (Gelişim)",
+                        "Sabit",
+                        "İlk Deneme",
+                    ],
+                    key="egilim_filtre",
                 )
                 df_sum_show = (
                     df_summary
                     if egilim_filtre == "Tümü"
                     else df_summary[df_summary["Eğilim"] == egilim_filtre]
                 )
-                st.dataframe(df_sum_show, use_container_width=True, hide_index=True)
+                show_cols = [c for c in df_sum_show.columns if not str(c).startswith("_")]
+                st.dataframe(df_sum_show[show_cols], use_container_width=True, hide_index=True)
 
                 e_col1, e_col2 = st.columns(2)
                 with e_col1:
                     pdf_ozet = create_landscape_df_pdf(
-                        df_sum_show,
+                        df_sum_show[show_cols],
                         f"{kurum_adi.upper()} — DENEME GELİŞİM VE ERKEN UYARI RAPORU",
                         f"Sınıf: {f_sinif} | Şube: {f_sube} | Filtre: {egilim_filtre}",
                     )
@@ -963,11 +1003,12 @@ if ana_modul == "📈 Deneme Takip Sistemi":
                         data=pdf_ozet,
                         file_name="Deneme_Gelisim_Uyari_Raporu.pdf",
                         mime="application/pdf",
+                        key="dl_ozet_pdf",
                     )
                 with e_col2:
                     xlsx_bytes = df_to_excel_bytes(
                         {
-                            "Gelisim_ve_Uyarilar": df_sum_show,
+                            "Gelisim_ve_Uyarilar": df_sum_show[show_cols],
                             "Deneme_Matrisi": df_pivot,
                             "Ayri_Kayitlar": df_deneme_view,
                         }
@@ -977,16 +1018,24 @@ if ana_modul == "📈 Deneme Takip Sistemi":
                         data=xlsx_bytes,
                         file_name="Deneme_Takip_Raporlari.xlsx",
                         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        key="dl_ozet_xlsx",
                     )
 
         with t_karne:
             ogr_listesi = sorted(df_sb["ad_soyad"].astype(str).unique().tolist())
             default_idx = ogr_listesi.index(f_ogr) if f_ogr in ogr_listesi else 0
-            sec_karne_ogr = st.selectbox("Karne Görüntülenecek Öğrenci", ogr_listesi, index=default_idx)
+            sec_karne_ogr = st.selectbox(
+                "Karne Görüntülenecek Öğrenci",
+                ogr_listesi,
+                index=default_idx,
+                key="sec_karne_ogr",
+            )
 
             df_karne_rec = df_sb[df_sb["ad_soyad"].astype(str) == sec_karne_ogr].copy()
             deneme_sirasi = list(dict.fromkeys(df_all["deneme_adi"].tolist()))
-            df_karne_rec["_ord"] = df_karne_rec["deneme_adi"].map({d: i for i, d in enumerate(deneme_sirasi)}).fillna(999)
+            df_karne_rec["_ord"] = (
+                df_karne_rec["deneme_adi"].map({d: i for i, d in enumerate(deneme_sirasi)}).fillna(999)
+            )
             df_karne_rec = df_karne_rec.sort_values(["tarih", "_ord"])
 
             karne_recs = df_karne_rec.to_dict("records")
@@ -1023,6 +1072,7 @@ if ana_modul == "📈 Deneme Takip Sistemi":
                 data=karne_pdf,
                 file_name=f"{sec_karne_ogr}_Deneme_Karnesi.pdf",
                 mime="application/pdf",
+                key="dl_karne_pdf",
             )
 
         with t_matris:
@@ -1037,60 +1087,20 @@ if ana_modul == "📈 Deneme Takip Sistemi":
                 data=matris_pdf,
                 file_name="Sube_Deneme_Matrisi.pdf",
                 mime="application/pdf",
+                key="dl_matris_pdf",
             )
 
         with t_kayit:
             st.dataframe(df_deneme_view, use_container_width=True, hide_index=True)
 
 
-# =========================================================
-# MODÜL 2: E-OKUL DÖNEM SINAVLARI (IOK10006R1)
-# =========================================================
-else:
+# ---------------------------------------------------------
+# ANA BAŞLIK 2: SINAV TAKİP
+# ---------------------------------------------------------
+with ana_sekme_sinav:
     st.caption(
         "Düzen: 1. Dönem (1. Sınav, 2. Sınav, 1. Dönem Ortalama) → 2. Dönem (1. Sınav, 2. Sınav, 2. Dönem Ortalama)"
     )
-
-    with st.sidebar:
-        st.divider()
-        st.subheader("📥 Dönem Sınav PDF'i Ekle")
-        sec_donem = st.selectbox("Dönem Seçin", ["1. Dönem", "2. Dönem"], key="d_sec")
-        sec_sinav = st.selectbox("Sınav Seçin", ["1. Sınav", "2. Sınav"], key="s_sec")
-        uploaded_pdf = st.file_uploader(
-            f"{sec_donem} - {sec_sinav} PDF Dosyası",
-            type=["pdf"],
-            key=f"uploader_{sec_donem}_{sec_sinav}",
-        )
-        if uploaded_pdf is not None:
-            file_sig = f"{sec_donem}_{sec_sinav}_{uploaded_pdf.name}_{uploaded_pdf.size}"
-            if st.session_state.get("last_processed_sig") != file_sig:
-                ok, msg = merge_exam_into_state(sec_donem, sec_sinav, uploaded_pdf.getvalue())
-                st.session_state["last_processed_sig"] = file_sig
-                if ok:
-                    st.success(msg)
-                else:
-                    st.error(msg)
-
-        st.divider()
-        st.subheader("🗂️ Yüklenen Sınav Durumu")
-        for s_key, s_label in [
-            ("D1_S1", "1. Dönem • 1. Sınav"),
-            ("D1_S2", "1. Dönem • 2. Sınav"),
-            ("D2_S1", "2. Dönem • 1. Sınav"),
-            ("D2_S2", "2. Dönem • 2. Sınav"),
-        ]:
-            info = st.session_state["yuklenen_dosyalar"].get(s_key)
-            if info:
-                st.write(f"✅ **{s_label}:** {info['ogrenci_sayisi']} öğrenci ({info['guncelleme']})")
-            else:
-                st.write(f"⬜ **{s_label}:** Henüz yüklenmedi")
-
-        if st.button("🗑️ Dönem Verilerini Sıfırla"):
-            st.session_state["sinif_dersleri"] = {}
-            st.session_state["ogrenciler"] = {}
-            st.session_state["yuklenen_dosyalar"] = {}
-            st.session_state["last_processed_sig"] = None
-            st.rerun()
 
     sinif_dersleri = st.session_state["sinif_dersleri"]
     ogrenciler = st.session_state["ogrenciler"]
@@ -1098,7 +1108,7 @@ else:
 
     if not sinif_dersleri or not ogrenciler:
         st.info(
-            "Sol menüden **Dönem** ve **Sınav** seçip (örneğin **1. Dönem** ve **1. Sınav**) E-Okul `IOK10006R1` PDF dosyanızı yükleyin."
+            "Sol menüdeki **Sınav Takip PDF Ekle** alanından dönem ve sınav seçip (örneğin **1. Dönem** ve **1. Sınav**) E-Okul PDF dosyanızı yükleyin."
         )
     else:
         sinif_subeler = sorted(sinif_dersleri.keys(), key=lambda x: (x[0], x[1]))
@@ -1106,6 +1116,7 @@ else:
             "Sınıf ve Şube Seçin",
             options=sinif_subeler,
             format_func=lambda x: f"{x[0]}. Sınıf / {x[1]} Şubesi ({len(sinif_dersleri[x])} Ders)",
+            key="sinav_sinif_sube",
         )
         secilen_sinif, secilen_sube = secilen_sinif_sube
         sube_ogrencileri = [
@@ -1119,6 +1130,7 @@ else:
             "Öğrenci Seçin",
             options=sube_ogrencileri,
             format_func=lambda o: f"{o['okul_no']} - {o['ad_soyad']}",
+            key="sinav_secilen_ogr",
         )
         df_ogr = get_student_full_table(
             sinif_dersleri, ogrenciler, secilen_sinif, secilen_sube, secilen_ogr["okul_no"]
@@ -1149,7 +1161,7 @@ else:
             st.download_button(
                 label="📄 Seçili Öğrenci Raporunu İndir (Yatay PDF)",
                 data=tek_pdf,
-                file_name=f"{secilen_sinif}{secilen_sube}_{secilen_ogr['okul_no']}_{secilen_ogr['ad_soyad']}.pdf",
+                file_name=f"{secilen_sinif}{secilen_sube}_{secilen_ogr['okul_no']}_{secilen_ogr['ad_soyad']}_Sinav.pdf",
                 mime="application/pdf",
                 key=f"dl_tek_{secilen_sinif}_{secilen_sube}_{secilen_ogr['okul_no']}",
             )
@@ -1172,7 +1184,7 @@ else:
                 st.download_button(
                     label="⬇️ Hazırlanan Toplu Şube PDF'ini İndir",
                     data=st.session_state[toplu_key],
-                    file_name=f"{secilen_sinif}{secilen_sube}_Tum_Ogrenciler_Donem_Raporu.pdf",
+                    file_name=f"{secilen_sinif}{secilen_sube}_Tum_Ogrenciler_Sinav_Raporu.pdf",
                     mime="application/pdf",
                     key=f"dl_toplu_{secilen_sinif}_{secilen_sube}",
                 )
