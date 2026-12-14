@@ -85,82 +85,88 @@ def parse_eokul_pdf(uploaded_bytes: bytes):
     ogrenciler = {}
     egitim_yili = "2026-2027"
 
-    with pdfplumber.open(io.BytesIO(uploaded_bytes)) as pdf:
-        for page in pdf.pages:
-            text = page.extract_text() or ""
-            if not text.strip():
-                continue
+    if not uploaded_bytes:
+        return egitim_yili, {}, {}
 
-            header_match = HEADER_RE.search(text)
-            if not header_match:
-                continue
-
-            egitim_yili = header_match.group(1).strip()
-            ders_adi = re.sub(r"\s+", " ", header_match.group(2)).strip().upper()
-            sinif = int(header_match.group(3))
-            sube = header_match.group(4).strip().upper()
-            sinif_key = (sinif, sube)
-
-            if ders_adi not in sinif_dersleri[sinif_key]:
-                sinif_dersleri[sinif_key].append(ders_adi)
-
-            lines = text.splitlines()
-            for idx, raw_line in enumerate(lines):
-                line = raw_line.strip()
-                if not line:
+    try:
+        with pdfplumber.open(io.BytesIO(uploaded_bytes)) as pdf:
+            for page in pdf.pages:
+                text = page.extract_text() or ""
+                if not text.strip():
                     continue
 
-                if any(
-                    skip in line.upper()
-                    for skip in [
-                        "SIRA",
-                        "OKUL NO",
-                        "ADI SOYADI",
-                        "DERS YILI",
-                        "ÖĞRETMEN PUAN",
-                        "IOK10006",
-                        "DERS ÖĞRETMENİ",
-                        "OKUL MÜDÜRÜ",
-                    ]
-                ):
+                header_match = HEADER_RE.search(text)
+                if not header_match:
                     continue
 
-                m = ROW_RE.match(line)
-                if not m and idx > 0:
-                    combined = f"{lines[idx - 1].strip()} {line}"
-                    m = ROW_RE.match(combined)
+                egitim_yili = header_match.group(1).strip()
+                ders_adi = re.sub(r"\s+", " ", header_match.group(2)).strip().upper()
+                sinif = int(header_match.group(3))
+                sube = header_match.group(4).strip().upper()
+                sinif_key = (sinif, sube)
 
-                if not m:
-                    continue
+                if ders_adi not in sinif_dersleri[sinif_key]:
+                    sinif_dersleri[sinif_key].append(ders_adi)
 
-                okul_no = m.group(1).strip()
-                ad_soyad = re.sub(r"\s+", " ", m.group(2)).strip().upper()
-                puan_str = m.group(3).strip().replace(".", ",")
+                lines = text.splitlines()
+                for idx, raw_line in enumerate(lines):
+                    line = raw_line.strip()
+                    if not line:
+                        continue
 
-                try:
-                    puan_val = float(puan_str.replace(",", "."))
-                except ValueError:
-                    puan_val = 0.0
+                    if any(
+                        skip in line.upper()
+                        for skip in [
+                            "SIRA",
+                            "OKUL NO",
+                            "ADI SOYADI",
+                            "DERS YILI",
+                            "ÖĞRETMEN PUAN",
+                            "IOK10006",
+                            "DERS ÖĞRETMENİ",
+                            "OKUL MÜDÜRÜ",
+                        ]
+                    ):
+                        continue
 
-                ogr_key = (sinif, sube, okul_no)
-                if ogr_key not in ogrenciler:
-                    ogrenciler[ogr_key] = {
-                        "sinif": sinif,
-                        "sube": sube,
-                        "okul_no": okul_no,
-                        "ad_soyad": ad_soyad,
-                        "dersler": {},
-                    }
-                else:
-                    if len(ad_soyad) > len(ogrenciler[ogr_key]["ad_soyad"]):
-                        ogrenciler[ogr_key]["ad_soyad"] = ad_soyad
+                    m = ROW_RE.match(line)
+                    if not m and idx > 0:
+                        combined = f"{lines[idx - 1].strip()} {line}"
+                        m = ROW_RE.match(combined)
 
-                mevcut = ogrenciler[ogr_key]["dersler"].get(ders_adi)
-                if mevcut is None or mevcut["puan_val"] == 0.0:
-                    ogrenciler[ogr_key]["dersler"][ders_adi] = {
-                        "puan_str": puan_str,
-                        "puan_val": puan_val,
-                    }
+                    if not m:
+                        continue
+
+                    okul_no = m.group(1).strip()
+                    ad_soyad = re.sub(r"\s+", " ", m.group(2)).strip().upper()
+                    puan_str = m.group(3).strip().replace(".", ",")
+
+                    try:
+                        puan_val = float(puan_str.replace(",", "."))
+                    except ValueError:
+                        puan_val = 0.0
+
+                    ogr_key = (sinif, sube, okul_no)
+                    if ogr_key not in ogrenciler:
+                        ogrenciler[ogr_key] = {
+                            "sinif": sinif,
+                            "sube": sube,
+                            "okul_no": okul_no,
+                            "ad_soyad": ad_soyad,
+                            "dersler": {},
+                        }
+                    else:
+                        if len(ad_soyad) > len(ogrenciler[ogr_key]["ad_soyad"]):
+                            ogrenciler[ogr_key]["ad_soyad"] = ad_soyad
+
+                    mevcut = ogrenciler[ogr_key]["dersler"].get(ders_adi)
+                    if mevcut is None or mevcut["puan_val"] == 0.0:
+                        ogrenciler[ogr_key]["dersler"][ders_adi] = {
+                            "puan_str": puan_str,
+                            "puan_val": puan_val,
+                        }
+    except Exception:
+        return egitim_yili, {}, {}
 
     return egitim_yili, dict(sinif_dersleri), ogrenciler
 
@@ -485,14 +491,14 @@ def create_class_matrix_pdf(
         )
     ]
 
-    cols = list(df_matrix.columns)
+    cols = list(df_matrix.columns) if not df_matrix.empty else ["Okul No", "Adı Soyadı"]
     table_data = [[Paragraph(str(c), hdr_style) for c in cols]]
 
     for _, row in df_matrix.iterrows():
         r_cells = []
         for c in cols:
             st_use = name_style if c == "Adı Soyadı" else cell_style
-            r_cells.append(Paragraph(str(row[c]), st_use))
+            r_cells.append(Paragraph(str(row.get(c, "-")), st_use))
         table_data.append(r_cells)
 
     usable_width = landscape(A4)[0] - 1.6 * cm
@@ -601,7 +607,18 @@ def get_student_exams_table(ders_map: dict, ogr_map: dict, sinif: int, sube: str
     tum_dersler = ders_map.get((sinif, sube), [])
     ogr = ogr_map.get((sinif, sube, str(okul_no).strip()))
     if not ogr:
-        return pd.DataFrame()
+        return pd.DataFrame(
+            columns=[
+                "Sıra",
+                "Ders Adı",
+                "1. Dönem 1. Sınav",
+                "1. Dönem 2. Sınav",
+                "1. Dönem Ortalama",
+                "2. Dönem 1. Sınav",
+                "2. Dönem 2. Sınav",
+                "2. Dönem Ortalama",
+            ]
+        )
 
     s = ogr.get("sinavlar", {})
     d1_s1, d1_s2 = s.get("D1_S1", {}), s.get("D1_S2", {})
@@ -632,7 +649,14 @@ def get_student_exams_table(ders_map: dict, ogr_map: dict, sinif: int, sube: str
     return pd.DataFrame(rows)
 
 
-def create_student_exams_pdf(df_sinav: pd.DataFrame, ogr: dict, sinif: int, sube: str, kurum_adi: str, yil: str) -> bytes:
+def create_student_exams_pdf(
+    df_sinav: pd.DataFrame,
+    ogr: dict,
+    sinif: int,
+    sube: str,
+    kurum_adi: str,
+    yil: str,
+) -> bytes:
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(
         buffer,
@@ -643,11 +667,21 @@ def create_student_exams_pdf(df_sinav: pd.DataFrame, ogr: dict, sinif: int, sube
         bottomMargin=0.9 * cm,
     )
     styles = getSampleStyleSheet()
-    t_style = ParagraphStyle("ExT", parent=styles["Heading1"], fontName=FONT_BOLD, fontSize=12.5, alignment=1, spaceAfter=3)
-    s_style = ParagraphStyle("ExS", parent=styles["Normal"], fontName=FONT_REGULAR, fontSize=9, alignment=1, spaceAfter=8)
-    b_style = ParagraphStyle("ExB", parent=styles["Normal"], fontName=FONT_BOLD, fontSize=7.8, alignment=1)
-    c_style = ParagraphStyle("ExC", parent=styles["Normal"], fontName=FONT_REGULAR, fontSize=7.8, alignment=1)
-    l_style = ParagraphStyle("ExL", parent=styles["Normal"], fontName=FONT_REGULAR, fontSize=7.8, alignment=0)
+    t_style = ParagraphStyle(
+        "ExT", parent=styles["Heading1"], fontName=FONT_BOLD, fontSize=12.5, alignment=1, spaceAfter=3
+    )
+    s_style = ParagraphStyle(
+        "ExS", parent=styles["Normal"], fontName=FONT_REGULAR, fontSize=9, alignment=1, spaceAfter=8
+    )
+    b_style = ParagraphStyle(
+        "ExB", parent=styles["Normal"], fontName=FONT_BOLD, fontSize=7.8, alignment=1
+    )
+    c_style = ParagraphStyle(
+        "ExC", parent=styles["Normal"], fontName=FONT_REGULAR, fontSize=7.8, alignment=1
+    )
+    l_style = ParagraphStyle(
+        "ExL", parent=styles["Normal"], fontName=FONT_REGULAR, fontSize=7.8, alignment=0
+    )
 
     elements = [
         Paragraph(str(kurum_adi).upper(), t_style),
@@ -656,7 +690,7 @@ def create_student_exams_pdf(df_sinav: pd.DataFrame, ogr: dict, sinif: int, sube
             s_style,
         ),
         Paragraph(
-            f"<b>Öğrenci:</b> {ogr['okul_no']} - {ogr['ad_soyad']}   |   <b>Sınıf / Şube:</b> {sinif}. Sınıf / {sube} Şubesi",
+            f"<b>Öğrenci:</b> {ogr.get('okul_no', '')} - {ogr.get('ad_soyad', '')}   |   <b>Sınıf / Şube:</b> {sinif}. Sınıf / {sube} Şubesi",
             b_style,
         ),
         Spacer(1, 0.25 * cm),
@@ -667,7 +701,7 @@ def create_student_exams_pdf(df_sinav: pd.DataFrame, ogr: dict, sinif: int, sube
     for _, r in df_sinav.iterrows():
         data.append(
             [
-                Paragraph(str(r[c]), l_style if c == "Ders Adı" else c_style)
+                Paragraph(str(r.get(c, "-")), l_style if c == "Ders Adı" else c_style)
                 for c in cols
             ]
         )
@@ -711,7 +745,7 @@ ana_sekme_cizelge, ana_sekme_sinavlar = st.tabs(
 )
 
 # ---------------------------------------------------------
-# SEKME 1: MEVCUT PUAN ÇİZELGESİ KODUNUZ
+# SEKME 1: PUAN ÇİZELGESİ & ÖĞRENCİ RAPORLAMA
 # ---------------------------------------------------------
 with ana_sekme_cizelge:
     st.caption(
@@ -737,7 +771,7 @@ with ana_sekme_cizelge:
             )
 
             secilen_sinif, secilen_sube = secilen_sinif_sube
-            subedeki_dersler = sinif_dersleri[secilen_sinif_sube]
+            subedeki_dersler = sinif_dersleri.get(secilen_sinif_sube, [])
 
             with st.expander(
                 f"📚 {secilen_sinif}. Sınıf / {secilen_sube} Şubesinde Tespit Edilen Tüm Dersler ({len(subedeki_dersler)} Ders)",
@@ -909,28 +943,31 @@ with ana_sekme_sinavlar:
         ex_ogrenciler = [v for k, v in ogr_map.items() if k[0] == ex_sinif and k[1] == ex_sube]
         ex_ogrenciler.sort(key=lambda x: int(x["okul_no"]) if str(x["okul_no"]).isdigit() else 999999)
 
-        sec_ex_ogr = st.selectbox(
-            "Öğrenci Seçin",
-            options=ex_ogrenciler,
-            format_func=lambda o: f"{o['okul_no']} - {o['ad_soyad']}",
-            key="ex_ogr_sec",
-        )
+        if not ex_ogrenciler:
+            st.warning("Bu şubeye ait öğrenci kaydı bulunamadı.")
+        else:
+            sec_ex_ogr = st.selectbox(
+                "Öğrenci Seçin",
+                options=ex_ogrenciler,
+                format_func=lambda o: f"{o['okul_no']} - {o['ad_soyad']}",
+                key="ex_ogr_sec",
+            )
 
-        df_ex = get_student_exams_table(ders_map, ogr_map, ex_sinif, ex_sube, sec_ex_ogr["okul_no"])
-        st.dataframe(df_ex, use_container_width=True, hide_index=True)
+            df_ex = get_student_exams_table(ders_map, ogr_map, ex_sinif, ex_sube, sec_ex_ogr["okul_no"])
+            st.dataframe(df_ex, use_container_width=True, hide_index=True)
 
-        ex_pdf_bytes = create_student_exams_pdf(
-            df_sinav=df_ex,
-            ogr=sec_ex_ogr,
-            sinif=ex_sinif,
-            sube=ex_sube,
-            kurum_adi=kurum_adi,
-            yil=yil,
-        )
-        st.download_button(
-            label="📄 Öğrenci E-Okul Sınav Raporunu İndir (Yatay PDF)",
-            data=ex_pdf_bytes,
-            file_name=f"{ex_sinif}{ex_sube}_{sec_ex_ogr['okul_no']}_{sec_ex_ogr['ad_soyad']}_Sinavlar.pdf",
-            mime="application/pdf",
-            key=f"dl_ex_{ex_sinif}_{ex_sube}_{sec_ex_ogr['okul_no']}",
-        )
+            ex_pdf_bytes = create_student_exams_pdf(
+                df_sinav=df_ex,
+                ogr=sec_ex_ogr,
+                sinif=ex_sinif,
+                sube=ex_sube,
+                kurum_adi=kurum_adi,
+                yil=yil,
+            )
+            st.download_button(
+                label="📄 Öğrenci E-Okul Sınav Raporunu İndir (Yatay PDF)",
+                data=ex_pdf_bytes,
+                file_name=f"{ex_sinif}{ex_sube}_{sec_ex_ogr['okul_no']}_{sec_ex_ogr['ad_soyad']}_Sinavlar.pdf",
+                mime="application/pdf",
+                key=f"dl_ex_{ex_sinif}_{ex_sube}_{sec_ex_ogr['okul_no']}",
+            )
