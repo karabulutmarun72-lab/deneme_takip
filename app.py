@@ -1,4 +1,5 @@
 import io
+import json
 import os
 import re
 import traceback
@@ -23,11 +24,111 @@ from reportlab.platypus import (
     TableStyle,
 )
 
+# ---------------------------------------------------------
+# 1. SAYFA, KALICI DEPO VE TÜRKÇE FONT AYARLARI
+# ---------------------------------------------------------
 st.set_page_config(
     page_title="E-Okul Puan Çizelgesi & Öğrenci Raporlama",
     page_icon="📊",
     layout="wide",
 )
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+PERSIST_PATH = os.path.join(BASE_DIR, "kalici_veriler.json")
+
+
+def default_store() -> dict:
+    return {
+        "kurum_adi": "MEHMET AKİF İNAN ORTAOKULU",
+        "cizelge": {
+            "egitim_yili": "2026-2027",
+            "dosyalar": [],
+            "sinif_dersleri": {},
+            "ogrenciler": {},
+        },
+        "sinavlar": {
+            "egitim_yili": "2026-2027",
+            "dosyalar": [],
+            "dersler": {},
+            "ogrenciler": {},
+        },
+    }
+
+
+def load_persistent_data() -> dict:
+    base = default_store()
+    if not os.path.exists(PERSIST_PATH):
+        return base
+    try:
+        with open(PERSIST_PATH, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+        if not isinstance(raw, dict):
+            return base
+
+        base["kurum_adi"] = raw.get("kurum_adi", base["kurum_adi"])
+
+        c_raw = raw.get("cizelge", {})
+        base["cizelge"]["egitim_yili"] = c_raw.get("egitim_yili", "2026-2027")
+        base["cizelge"]["dosyalar"] = c_raw.get("dosyalar", [])
+        for k_str, d_list in c_raw.get("sinif_dersleri", {}).items():
+            if "|" in k_str:
+                s_str, sb_str = k_str.split("|", 1)
+                base["cizelge"]["sinif_dersleri"][(int(s_str), sb_str)] = d_list
+        for k_str, o_val in c_raw.get("ogrenciler", {}).items():
+            if "|" in k_str:
+                s_str, sb_str, no_str = k_str.split("|", 2)
+                base["cizelge"]["ogrenciler"][(int(s_str), sb_str, no_str)] = o_val
+
+        x_raw = raw.get("sinavlar", {})
+        base["sinavlar"]["egitim_yili"] = x_raw.get("egitim_yili", "2026-2027")
+        base["sinavlar"]["dosyalar"] = x_raw.get("dosyalar", [])
+        for k_str, d_list in x_raw.get("dersler", {}).items():
+            if "|" in k_str:
+                s_str, sb_str = k_str.split("|", 1)
+                base["sinavlar"]["dersler"][(int(s_str), sb_str)] = d_list
+        for k_str, o_val in x_raw.get("ogrenciler", {}).items():
+            if "|" in k_str:
+                s_str, sb_str, no_str = k_str.split("|", 2)
+                base["sinavlar"]["ogrenciler"][(int(s_str), sb_str, no_str)] = o_val
+
+    except Exception:
+        return default_store()
+    return base
+
+
+def save_persistent_data(store: dict):
+    try:
+        serializable = {
+            "kurum_adi": store.get("kurum_adi", "MEHMET AKİF İNAN ORTAOKULU"),
+            "cizelge": {
+                "egitim_yili": store["cizelge"].get("egitim_yili", "2026-2027"),
+                "dosyalar": store["cizelge"].get("dosyalar", []),
+                "sinif_dersleri": {
+                    f"{k[0]}|{k[1]}": v
+                    for k, v in store["cizelge"].get("sinif_dersleri", {}).items()
+                },
+                "ogrenciler": {
+                    f"{k[0]}|{k[1]}|{k[2]}": v
+                    for k, v in store["cizelge"].get("ogrenciler", {}).items()
+                },
+            },
+            "sinavlar": {
+                "egitim_yili": store["sinavlar"].get("egitim_yili", "2026-2027"),
+                "dosyalar": store["sinavlar"].get("dosyalar", []),
+                "dersler": {
+                    f"{k[0]}|{k[1]}": v
+                    for k, v in store["sinavlar"].get("dersler", {}).items()
+                },
+                "ogrenciler": {
+                    f"{k[0]}|{k[1]}|{k[2]}": v
+                    for k, v in store["sinavlar"].get("ogrenciler", {}).items()
+                },
+            },
+        }
+        with open(PERSIST_PATH, "w", encoding="utf-8") as f:
+            json.dump(serializable, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
 
 
 def register_turkish_font():
@@ -36,6 +137,8 @@ def register_turkish_font():
         ("DejaVuSans-Bold", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
         ("LiberationSans", "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"),
         ("LiberationSans-Bold", "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"),
+        ("Arial", "C:/Windows/Fonts/arial.ttf"),
+        ("Arial-Bold", "C:/Windows/Fonts/arialbd.ttf"),
     ]
     regular_font = "Helvetica"
     bold_font = "Helvetica-Bold"
@@ -43,7 +146,7 @@ def register_turkish_font():
         if os.path.exists(path):
             try:
                 pdfmetrics.registerFont(TTFont(name, path))
-                if "Bold" in name:
+                if "Bold" in name or "bd" in path.lower():
                     bold_font = name
                 else:
                     regular_font = name
@@ -54,6 +157,10 @@ def register_turkish_font():
 
 FONT_REGULAR, FONT_BOLD = register_turkish_font()
 
+
+# ---------------------------------------------------------
+# 2. E-OKUL IOK10006R1 PDF AYRIŞTIRICI (1. SEKME)
+# ---------------------------------------------------------
 HEADER_RE = re.compile(
     r"(\d{4}-\d{4})\s+DERS\s+YILI\s+(.+?)\s+DERSİ\s+(\d+)\.\s*Sınıf\s*/\s*([A-ZÇĞİÖŞÜ])\s*Şubesi",
     re.IGNORECASE,
@@ -85,11 +192,29 @@ def parse_eokul_pdf(uploaded_bytes: bytes):
             if ders_adi not in sinif_dersleri[sinif_key]:
                 sinif_dersleri[sinif_key].append(ders_adi)
 
-            for raw_line in text.splitlines():
+            lines = text.splitlines()
+            for idx, raw_line in enumerate(lines):
                 line = raw_line.strip()
+                if not line or any(
+                    skip in line.upper()
+                    for skip in [
+                        "SIRA",
+                        "OKUL NO",
+                        "ADI SOYADI",
+                        "DERS YILI",
+                        "ÖĞRETMEN PUAN",
+                        "IOK10006",
+                        "DERS ÖĞRETMENİ",
+                        "OKUL MÜDÜRÜ",
+                    ]
+                ):
+                    continue
                 m = ROW_RE.match(line)
+                if not m and idx > 0:
+                    m = ROW_RE.match(f"{lines[idx - 1].strip()} {line}")
                 if not m:
                     continue
+
                 okul_no = m.group(1).strip()
                 ad_soyad = re.sub(r"\s+", " ", m.group(2)).strip().upper()
                 puan_str = m.group(3).strip().replace(".", ",")
@@ -103,12 +228,16 @@ def parse_eokul_pdf(uploaded_bytes: bytes):
                         "okul_no": okul_no,
                         "ad_soyad": ad_soyad,
                         "dersler": {},
-                        "sinavlar": {"D1_S1": {}, "D1_S2": {}, "D2_S1": {}, "D2_S2": {}},
                     }
-                ogrenciler[ogr_key]["dersler"][ders_adi] = {
-                    "puan_str": puan_str,
-                    "puan_val": puan_val,
-                }
+                elif len(ad_soyad) > len(ogrenciler[ogr_key]["ad_soyad"]):
+                    ogrenciler[ogr_key]["ad_soyad"] = ad_soyad
+
+                mevcut = ogrenciler[ogr_key]["dersler"].get(ders_adi)
+                if mevcut is None or mevcut["puan_val"] == 0.0:
+                    ogrenciler[ogr_key]["dersler"][ders_adi] = {
+                        "puan_str": puan_str,
+                        "puan_val": puan_val,
+                    }
 
     return egitim_yili, dict(sinif_dersleri), ogrenciler
 
@@ -168,29 +297,57 @@ def get_class_matrix_table(sinif_dersleri: dict, ogrenciler: dict, sinif: int, s
 
 def create_individual_pdf(sinif_dersleri: dict, ogrenciler: dict, sinif: int, sube: str, hedef_ogrencileri: list, kurum_adi: str, egitim_yili: str) -> bytes:
     buffer = io.BytesIO()
-    doc = SimpleDocTemplate(buffer, pagesize=landscape(A4), leftMargin=1.0 * cm, rightMargin=1.0 * cm, topMargin=0.9 * cm, bottomMargin=0.9 * cm)
+    doc = SimpleDocTemplate(buffer, pagesize=landscape(A4), leftMargin=1.2 * cm, rightMargin=1.2 * cm, topMargin=1.0 * cm, bottomMargin=1.0 * cm)
     styles = getSampleStyleSheet()
-    t_style = ParagraphStyle("T", parent=styles["Heading1"], fontName=FONT_BOLD, fontSize=12.5, alignment=1, spaceAfter=4)
-    s_style = ParagraphStyle("S", parent=styles["Normal"], fontName=FONT_REGULAR, fontSize=9, alignment=1, spaceAfter=8)
-    b_style = ParagraphStyle("B", parent=styles["Normal"], fontName=FONT_BOLD, fontSize=8, alignment=1)
-    c_style = ParagraphStyle("C", parent=styles["Normal"], fontName=FONT_REGULAR, fontSize=8)
+    title_style = ParagraphStyle("TrTitle", parent=styles["Heading1"], fontName=FONT_BOLD, fontSize=13, leading=16, alignment=1, spaceAfter=4)
+    subtitle_style = ParagraphStyle("TrSub", parent=styles["Normal"], fontName=FONT_REGULAR, fontSize=9.5, leading=12, alignment=1, spaceAfter=10)
+    cell_style = ParagraphStyle("TrCell", parent=styles["Normal"], fontName=FONT_REGULAR, fontSize=8.5, leading=10)
+    cell_bold = ParagraphStyle("TrCellBold", parent=styles["Normal"], fontName=FONT_BOLD, fontSize=8.5, leading=10)
 
     elements = []
     for idx, ogr in enumerate(hedef_ogrencileri):
-        df_ogr = get_student_full_table(sinif_dersleri, ogrenciler, sinif, sube, ogr["okul_no"])
-        elements.append(Paragraph(str(kurum_adi).upper(), t_style))
-        elements.append(Paragraph(f"{egitim_yili} | {ogr['okul_no']} - {ogr['ad_soyad']} | {sinif}. Sınıf / {sube}", s_style))
-        data = [[Paragraph("<b>Sıra</b>", b_style), Paragraph("<b>Ders Adı</b>", b_style), Paragraph("<b>Dönem Puanı</b>", b_style), Paragraph("<b>Durum</b>", b_style)]]
-        for _, r in df_ogr.iterrows():
-            data.append([Paragraph(str(r["Sıra"]), b_style), Paragraph(str(r["Ders Adı"]), c_style), Paragraph(str(r["Dönem Puanı"]), b_style), Paragraph(str(r["Durum"]), c_style)])
-        tbl = Table(data, colWidths=[1.5 * cm, 14.0 * cm, 4.5 * cm, 7.5 * cm], repeatRows=1)
-        tbl.setStyle(TableStyle([
+        ogr_no = str(ogr.get("okul_no", "")).strip()
+        ogr_ad = str(ogr.get("ad_soyad", "")).strip()
+        df_ogr = get_student_full_table(sinif_dersleri, ogrenciler, sinif, sube, ogr_no)
+        girilen_puanlar = [p for p in df_ogr["Sayısal Puan"].dropna() if p > 0] if not df_ogr.empty else []
+        ortalama = f"{sum(girilen_puanlar) / len(girilen_puanlar):.2f}".replace(".", ",") if girilen_puanlar else "-"
+
+        elements.append(Paragraph(str(kurum_adi).upper(), title_style))
+        elements.append(Paragraph(f"{egitim_yili} Eğitim-Öğretim Yılı Bireysel Ders Puanları Raporu | Tarih: {datetime.now().strftime('%d.%m.%Y')}", subtitle_style))
+
+        info_data = [
+            [Paragraph("<b>Öğrenci Adı Soyadı:</b>", cell_bold), Paragraph(ogr_ad, cell_style), Paragraph("<b>Sınıf / Şube:</b>", cell_bold), Paragraph(f"{sinif}. Sınıf / {sube} Şubesi", cell_style)],
+            [Paragraph("<b>Okul Numarası:</b>", cell_bold), Paragraph(ogr_no, cell_style), Paragraph("<b>Girilen Ders / Ağırlıksız Ort.:</b>", cell_bold), Paragraph(f"{len(girilen_puanlar)} / {len(df_ogr)} Ders  |  Ort: {ortalama}", cell_style)],
+        ]
+        info_table = Table(info_data, colWidths=[4.2 * cm, 9.5 * cm, 5.5 * cm, 7.8 * cm])
+        info_table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#F1F5F9")),
+            ("BOX", (0, 0), (-1, -1), 0.7, colors.HexColor("#94A3B8")),
+            ("INNERGRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#CBD5E1")),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("TOPPADDING", (0, 0), (-1, -1), 5),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+        ]))
+        elements.extend([info_table, Spacer(1, 0.35 * cm)])
+
+        table_data = [[Paragraph("<b>Sıra</b>", cell_bold), Paragraph("<b>Ders Adı</b>", cell_bold), Paragraph("<b>Dönem Puanı</b>", cell_bold), Paragraph("<b>Durum / Değerlendirme</b>", cell_bold)]]
+        for _, row in df_ogr.iterrows():
+            table_data.append([Paragraph(str(row["Sıra"]), cell_style), Paragraph(str(row["Ders Adı"]), cell_style), Paragraph(str(row["Dönem Puanı"]), cell_bold), Paragraph(str(row["Durum"]), cell_style)])
+
+        ders_table = Table(table_data, colWidths=[1.6 * cm, 13.4 * cm, 4.5 * cm, 7.5 * cm], repeatRows=1)
+        ders_table.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1E3A8A")),
             ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-            ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#CBD5E1")),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8FAFC")]),
+            ("BOX", (0, 0), (-1, -1), 0.7, colors.HexColor("#64748B")),
+            ("INNERGRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#CBD5E1")),
+            ("ALIGN", (0, 0), (0, -1), "CENTER"),
+            ("ALIGN", (2, 0), (2, -1), "CENTER"),
             ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("TOPPADDING", (0, 0), (-1, -1), 4),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
         ]))
-        elements.extend([tbl, Spacer(1, 0.2 * cm)])
+        elements.append(ders_table)
         if idx < len(hedef_ogrencileri) - 1:
             elements.append(PageBreak())
 
@@ -203,23 +360,194 @@ def create_class_matrix_pdf(df_matrix: pd.DataFrame, sinif: int, sube: str, kuru
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(buffer, pagesize=landscape(A4), leftMargin=0.8 * cm, rightMargin=0.8 * cm, topMargin=0.8 * cm, bottomMargin=0.8 * cm)
     styles = getSampleStyleSheet()
-    t_style = ParagraphStyle("MT", parent=styles["Heading1"], fontName=FONT_BOLD, fontSize=11.5, alignment=1, spaceAfter=6)
-    h_style = ParagraphStyle("MH", parent=styles["Normal"], fontName=FONT_BOLD, fontSize=6.8, textColor=colors.white, alignment=1)
-    c_style = ParagraphStyle("MC", parent=styles["Normal"], fontName=FONT_REGULAR, fontSize=7, alignment=1)
+    title_style = ParagraphStyle("MatrixTitle", parent=styles["Heading1"], fontName=FONT_BOLD, fontSize=12, leading=14, alignment=1, spaceAfter=6)
+    hdr_style = ParagraphStyle("MatrixHdr", parent=styles["Normal"], fontName=FONT_BOLD, fontSize=6.8, leading=8, textColor=colors.white, alignment=1)
+    cell_style = ParagraphStyle("MatrixCell", parent=styles["Normal"], fontName=FONT_REGULAR, fontSize=7.2, leading=8.5, alignment=1)
+    name_style = ParagraphStyle("MatrixName", parent=styles["Normal"], fontName=FONT_REGULAR, fontSize=7.2, leading=8.5, alignment=0)
 
-    elements = [Paragraph(f"{str(kurum_adi).upper()} — {egitim_yili} {sinif}. SINIF / {sube} ŞUBESİ PUAN ÇİZELGESİ", t_style)]
+    elements = [Paragraph(f"{str(kurum_adi).upper()} — {egitim_yili} {sinif}. SINIF / {sube} ŞUBESİ TÜM DERSLER PUAN ÇİZELGESİ", title_style)]
     cols = list(df_matrix.columns) if not df_matrix.empty else ["Okul No", "Adı Soyadı"]
-    data = [[Paragraph(str(c), h_style) for c in cols]]
-    for _, r in df_matrix.iterrows():
-        data.append([Paragraph(str(r.get(c, "-")), c_style) for c in cols])
+    table_data = [[Paragraph(str(c), hdr_style) for c in cols]]
+    for _, row in df_matrix.iterrows():
+        table_data.append([Paragraph(str(row.get(c, "-")), name_style if c == "Adı Soyadı" else cell_style) for c in cols])
 
-    usable = landscape(A4)[0] - 1.6 * cm
-    col_w = usable / max(1, len(cols))
-    tbl = Table(data, colWidths=[col_w] * len(cols), repeatRows=1)
-    tbl.setStyle(TableStyle([
+    usable_width = landscape(A4)[0] - 1.6 * cm
+    no_w, name_w, stat_w = 1.2 * cm, 4.2 * cm, 1.5 * cm
+    ders_cols_count = max(1, len(cols) - 4)
+    ders_w = max(1.1 * cm, (usable_width - (no_w + name_w + 2 * stat_w)) / ders_cols_count)
+
+    col_widths = [no_w if c == "Okul No" else name_w if c == "Adı Soyadı" else stat_w if c in ("Girilen Ders", "Ortalama") else ders_w for c in cols]
+    matrix_table = Table(table_data, colWidths=col_widths, repeatRows=1)
+    matrix_table.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0F172A")),
-        ("GRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#CBD5E1")),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F1F5F9")]),
+        ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#475569")),
+        ("INNERGRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#CBD5E1")),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("TOPPADDING", (0, 0), (-1, -1), 3),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+    ]))
+    elements.append(matrix_table)
+    doc.build(elements)
+    buffer.seek(0)
+    return buffer.getvalue()
+
+
+# ---------------------------------------------------------
+# 3. E-OKUL EXCEL SINAV AYRIŞTIRICI (2. SEKME)
+# ---------------------------------------------------------
+EXCEL_HEADER_RE = re.compile(
+    r"(\d{4}-\d{4})\s+DERS\s+YILI\s+(.+?)\s+DERSİ\s+(\d+)\.\s*Sınıf\s*/\s*([A-ZÇĞİÖŞÜ])\s*Şubesi",
+    re.IGNORECASE,
+)
+
+
+def parse_eokul_excel(file_bytes: bytes, file_name: str, fallback_sinif: str = "8", fallback_sube: str = "A", fallback_ders: str = "TÜRKÇE"):
+    engine = "xlrd" if file_name.lower().endswith(".xls") else "openpyxl"
+    xls = pd.ExcelFile(io.BytesIO(file_bytes), engine=engine)
+    sinif_dersleri = defaultdict(list)
+    ogrenciler = {}
+    egitim_yili = "2026-2027"
+
+    for sheet_name in xls.sheet_names:
+        raw_df = pd.read_excel(xls, sheet_name=sheet_name, header=None)
+        if raw_df.empty:
+            continue
+
+        cur_sinif = int(fallback_sinif) if str(fallback_sinif).isdigit() else 8
+        cur_sube = str(fallback_sube).strip().upper() or "A"
+        cur_ders = str(fallback_ders).strip().upper() or sheet_name.strip().upper()
+
+        col_idx = {}
+        for _, row in raw_df.iterrows():
+            cells = [str(x).strip() if pd.notna(x) else "" for x in row.tolist()]
+            joined = " ".join(c for c in cells if c)
+            if not joined:
+                continue
+
+            hm = EXCEL_HEADER_RE.search(joined)
+            if hm:
+                egitim_yili = hm.group(1).strip()
+                cur_ders = re.sub(r"\s+", " ", hm.group(2)).strip().upper()
+                cur_sinif = int(hm.group(3))
+                cur_sube = hm.group(4).strip().upper()
+                if cur_ders not in sinif_dersleri[(cur_sinif, cur_sube)]:
+                    sinif_dersleri[(cur_sinif, cur_sube)].append(cur_ders)
+                continue
+
+            upper_cells = [c.upper() for c in cells]
+            if any("OKUL NO" in c or c == "NO" for c in upper_cells) and any(
+                "ADI SOYADI" in c or "AD SOYAD" in c or "ÖĞRENCİ" in c for c in upper_cells
+            ):
+                col_idx = {}
+                for i, c in enumerate(upper_cells):
+                    if "OKUL NO" in c or c == "NO":
+                        col_idx["no"] = i
+                    elif "ADI SOYADI" in c or "AD SOYAD" in c or "ÖĞRENCİ" in c:
+                        col_idx["ad"] = i
+                    elif "DERS" in c and "YILI" not in c:
+                        col_idx["ders"] = i
+                    elif "SINIF" in c:
+                        col_idx["sinif"] = i
+                    elif "ŞUBE" in c or "SUBE" in c:
+                        col_idx["sube"] = i
+                    elif "1. SINAV" in c or "1. YAZILI" in c or c == "S1":
+                        col_idx["s1"] = i
+                    elif "2. SINAV" in c or "2. YAZILI" in c or c == "S2":
+                        col_idx["s2"] = i
+                    elif "PUAN" in c or "NOT" in c or "ORT" in c:
+                        col_idx.setdefault("puan", i)
+                if cur_ders not in sinif_dersleri[(cur_sinif, cur_sube)] and "ders" not in col_idx:
+                    sinif_dersleri[(cur_sinif, cur_sube)].append(cur_ders)
+                continue
+
+            if "no" in col_idx and "ad" in col_idx:
+                no_val = cells[col_idx["no"]] if col_idx["no"] < len(cells) else ""
+                ad_val = cells[col_idx["ad"]] if col_idx["ad"] < len(cells) else ""
+                no_clean = re.sub(r"\.0$", "", no_val).strip()
+                if not no_clean.isdigit() or not ad_val:
+                    continue
+
+                row_sinif = cur_sinif
+                row_sube = cur_sube
+                if "sinif" in col_idx and col_idx["sinif"] < len(cells) and cells[col_idx["sinif"]]:
+                    m_s = re.search(r"\d+", cells[col_idx["sinif"]])
+                    if m_s:
+                        row_sinif = int(m_s.group(0))
+                if "sube" in col_idx and col_idx["sube"] < len(cells) and cells[col_idx["sube"]]:
+                    row_sube = cells[col_idx["sube"]].strip().upper()
+
+                row_ders = cur_ders
+                if "ders" in col_idx and col_idx["ders"] < len(cells) and cells[col_idx["ders"]]:
+                    row_ders = cells[col_idx["ders"]].strip().upper()
+
+                if row_ders not in sinif_dersleri[(row_sinif, row_sube)]:
+                    sinif_dersleri[(row_sinif, row_sube)].append(row_ders)
+
+                ogr_key = (row_sinif, row_sube, no_clean)
+                if ogr_key not in ogrenciler:
+                    ogrenciler[ogr_key] = {
+                        "sinif": row_sinif,
+                        "sube": row_sube,
+                        "okul_no": no_clean,
+                        "ad_soyad": re.sub(r"\s+", " ", ad_val).strip().upper(),
+                        "ders_puanlari": {},
+                    }
+
+                def parse_score(cell_str):
+                    if not cell_str or cell_str.upper() in ("G", "M", "-", "NAN", "NONE"):
+                        return None
+                    m_num = re.search(r"\d+(?:[.,]\d+)?", cell_str.replace(",", "."))
+                    return float(m_num.group(0)) if m_num else None
+
+                s1_val = parse_score(cells[col_idx["s1"]]) if "s1" in col_idx and col_idx["s1"] < len(cells) else None
+                s2_val = parse_score(cells[col_idx["s2"]]) if "s2" in col_idx and col_idx["s2"] < len(cells) else None
+                p_val = parse_score(cells[col_idx["puan"]]) if "puan" in col_idx and col_idx["puan"] < len(cells) else None
+
+                ogrenciler[ogr_key]["ders_puanlari"][row_ders] = {
+                    "s1": s1_val,
+                    "s2": s2_val,
+                    "puan": p_val,
+                }
+
+    return egitim_yili, dict(sinif_dersleri), ogrenciler
+
+
+def create_excel_exams_pdf(df_sinav: pd.DataFrame, ogr: dict, sinif: int, sube: str, kurum_adi: str, yil: str) -> bytes:
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(buffer, pagesize=landscape(A4), leftMargin=1.0 * cm, rightMargin=1.0 * cm, topMargin=0.9 * cm, bottomMargin=0.9 * cm)
+    styles = getSampleStyleSheet()
+    t_style = ParagraphStyle("ExT", parent=styles["Heading1"], fontName=FONT_BOLD, fontSize=12.5, alignment=1, spaceAfter=3)
+    s_style = ParagraphStyle("ExS", parent=styles["Normal"], fontName=FONT_REGULAR, fontSize=9, alignment=1, spaceAfter=8)
+    b_style = ParagraphStyle("ExB", parent=styles["Normal"], fontName=FONT_BOLD, fontSize=7.8, alignment=1)
+    c_style = ParagraphStyle("ExC", parent=styles["Normal"], fontName=FONT_REGULAR, fontSize=7.8, alignment=1)
+    l_style = ParagraphStyle("ExL", parent=styles["Normal"], fontName=FONT_REGULAR, fontSize=7.8, alignment=0)
+
+    elements = [
+        Paragraph(str(kurum_adi).upper(), t_style),
+        Paragraph(f"{yil} Eğitim-Öğretim Yılı E-Okul Sınav ve Dönem Ortalama Raporu | Tarih: {datetime.now().strftime('%d.%m.%Y')}", s_style),
+        Paragraph(f"<b>Öğrenci:</b> {ogr['okul_no']} - {ogr['ad_soyad']}   |   <b>Sınıf / Şube:</b> {sinif}. Sınıf / {sube} Şubesi", b_style),
+        Spacer(1, 0.25 * cm),
+    ]
+
+    cols = list(df_sinav.columns)
+    data = [[Paragraph(f"<b>{c}</b>", b_style) for c in cols]]
+    for _, r in df_sinav.iterrows():
+        data.append([Paragraph(str(r[c]), l_style if c == "Ders Adı" else c_style) for c in cols])
+
+    col_widths = [1.2 * cm, 8.5 * cm, 3.0 * cm, 3.0 * cm, 3.0 * cm, 3.0 * cm, 3.0 * cm, 3.0 * cm]
+    tbl = Table(data, colWidths=col_widths, repeatRows=1)
+    tbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1E3A8A")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("BACKGROUND", (4, 1), (4, -1), colors.HexColor("#EFF6FF")),
+        ("BACKGROUND", (7, 1), (7, -1), colors.HexColor("#F0FDF4")),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8FAFC")]),
+        ("BOX", (0, 0), (-1, -1), 0.7, colors.HexColor("#64748B")),
+        ("INNERGRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#CBD5E1")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("TOPPADDING", (0, 0), (-1, -1), 3.5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5),
     ]))
     elements.append(tbl)
     doc.build(elements)
@@ -227,157 +555,326 @@ def create_class_matrix_pdf(df_matrix: pd.DataFrame, sinif: int, sube: str, kuru
     return buffer.getvalue()
 
 
+# ---------------------------------------------------------
+# 4. STREAMLIT ARAYÜZÜ
+# ---------------------------------------------------------
 try:
+    if "kalici_depo" not in st.session_state:
+        st.session_state["kalici_depo"] = load_persistent_data()
+
+    depo = st.session_state["kalici_depo"]
     st.title("📊 E-Okul Puan Çizelgesi ve Öğrenci Raporlama Sistemi")
 
     with st.sidebar:
         st.header("⚙️ Kurum ve Dosya Ayarları")
-        kurum_adi = st.text_input("Okul / Kurum Adı", value="MEHMET AKİF İNAN ORTAOKULU")
-        uploaded_file = st.file_uploader("E-Okul Puan Çizelgesi PDF Yükle", type=["pdf"])
+        yeni_kurum = st.text_input("Okul / Kurum Adı", value=depo.get("kurum_adi", "MEHMET AKİF İNAN ORTAOKULU"))
+        if yeni_kurum != depo.get("kurum_adi"):
+            depo["kurum_adi"] = yeni_kurum
+            save_persistent_data(depo)
+        kurum_adi = depo["kurum_adi"]
+
+        uploaded_file = st.file_uploader("E-Okul Puan Çizelgesi PDF Ekle", type=["pdf"])
+        if uploaded_file is not None:
+            pdf_sig = f"{uploaded_file.name}_{uploaded_file.size}"
+            if st.session_state.get("last_pdf_sig") != pdf_sig:
+                yil_p, ders_p, ogr_p = parse_eokul_pdf(uploaded_file.getvalue())
+                st.session_state["last_pdf_sig"] = pdf_sig
+                if ders_p and ogr_p:
+                    depo["cizelge"]["egitim_yili"] = yil_p
+                    for sk, d_list in ders_p.items():
+                        mevcut = depo["cizelge"]["sinif_dersleri"].setdefault(sk, [])
+                        for d in d_list:
+                            if d not in mevcut:
+                                mevcut.append(d)
+                    for ok, ov in ogr_p.items():
+                        kayit = depo["cizelge"]["ogrenciler"].setdefault(
+                            ok,
+                            {
+                                "sinif": ov["sinif"],
+                                "sube": ov["sube"],
+                                "okul_no": ov["okul_no"],
+                                "ad_soyad": ov["ad_soyad"],
+                                "dersler": {},
+                            },
+                        )
+                        if len(ov["ad_soyad"]) > len(kayit["ad_soyad"]):
+                            kayit["ad_soyad"] = ov["ad_soyad"]
+                        for d_ad, p_val in ov["dersler"].items():
+                            eski = kayit["dersler"].get(d_ad)
+                            if eski is None or eski["puan_val"] == 0.0:
+                                kayit["dersler"][d_ad] = p_val
+                    if uploaded_file.name not in depo["cizelge"]["dosyalar"]:
+                        depo["cizelge"]["dosyalar"].append(uploaded_file.name)
+                    save_persistent_data(depo)
+                    st.success(f"{uploaded_file.name} kalıcı kayıtlara eklendi.")
+
+        if depo["cizelge"]["dosyalar"]:
+            st.caption("Kayıtlı PDF Dosyaları: " + ", ".join(depo["cizelge"]["dosyalar"]))
+        if st.button("🗑️ Puan Çizelgesi Kayıtlarını Sil"):
+            depo["cizelge"] = {
+                "egitim_yili": "2026-2027",
+                "dosyalar": [],
+                "sinif_dersleri": {},
+                "ogrenciler": {},
+            }
+            save_persistent_data(depo)
+            st.rerun()
 
     sekme_cizelge, sekme_sinavlar = st.tabs(
-        ["📋 Puan Çizelgesi & Öğrenci Raporlama", "📝 E-Okul Sınavları"]
+        ["📋 Puan Çizelgesi & Öğrenci Raporlama", "📗 E-Okul Sınavları (Excel)"]
     )
 
+    # ---------------------------------------------------------
+    # SEKME 1: KALICI PUAN ÇİZELGESİ
+    # ---------------------------------------------------------
     with sekme_cizelge:
-        if not uploaded_file:
-            st.info("Soldaki menüden E-Okul puan çizelgesi PDF dosyasını yükleyin.")
+        st.caption("Yüklediğiniz puan çizelgesi PDF'leri siz silmeyene kadar kalıcı saklanır.")
+        egitim_yili = depo["cizelge"]["egitim_yili"]
+        sinif_dersleri = depo["cizelge"]["sinif_dersleri"]
+        ogrenciler = depo["cizelge"]["ogrenciler"]
+
+        if not sinif_dersleri or not ogrenciler:
+            st.info("Soldaki menüden E-Okul'dan indirdiğiniz **Öğretmen Puan Çizelgesi (IOK10006R1)** PDF dosyasını yükleyin.")
         else:
-            egitim_yili, sinif_dersleri, ogrenciler = parse_eokul_pdf(uploaded_file.getvalue())
-            if not sinif_dersleri or not ogrenciler:
-                st.warning("PDF içinde uygun kayıt bulunamadı.")
-            else:
-                subeler = sorted(sinif_dersleri.keys(), key=lambda x: (x[0], x[1]))
-                sec_sinif, sec_sube = st.selectbox(
-                    "Sınıf ve Şube Seçin",
-                    options=subeler,
-                    format_func=lambda x: f"{x[0]}. Sınıf / {x[1]} Şubesi",
-                )
-                sube_ogr = [v for k, v in ogrenciler.items() if k[0] == sec_sinif and k[1] == sec_sube]
-                sube_ogr.sort(key=lambda x: int(x["okul_no"]) if str(x["okul_no"]).isdigit() else 999999)
+            sinif_subeler = sorted(sinif_dersleri.keys(), key=lambda x: (x[0], x[1]))
+            secilen_sinif_sube = st.selectbox(
+                "Sınıf ve Şube Seçin",
+                options=sinif_subeler,
+                format_func=lambda x: f"{x[0]}. Sınıf / {x[1]} Şubesi ({len(sinif_dersleri[x])} Ders Tespit Edildi)",
+            )
+            secilen_sinif, secilen_sube = secilen_sinif_sube
+            subedeki_dersler = sinif_dersleri[secilen_sinif_sube]
 
-                alt1, alt2 = st.tabs(["👤 Bireysel Öğrenci Raporu", "🏫 Şube Geneli Matris"])
-                with alt1:
-                    if sube_ogr:
-                        ogr = st.selectbox(
-                            "Öğrenci Seçin",
-                            options=sube_ogr,
-                            format_func=lambda o: f"{o['okul_no']} - {o['ad_soyad']}",
-                        )
-                        df_ogr = get_student_full_table(sinif_dersleri, ogrenciler, sec_sinif, sec_sube, ogr["okul_no"])
-                        st.dataframe(df_ogr[["Sıra", "Ders Adı", "Dönem Puanı", "Durum"]], use_container_width=True, hide_index=True)
+            with st.expander(f"📚 {secilen_sinif}. Sınıf / {secilen_sube} Şubesinde Tespit Edilen Tüm Dersler ({len(subedeki_dersler)} Ders)", expanded=False):
+                st.write(", ".join(subedeki_dersler))
 
-                        c1, c2 = st.columns(2)
-                        with c1:
-                            st.download_button(
-                                "📄 Seçili Öğrenci Raporunu İndir (Yatay PDF)",
-                                data=create_individual_pdf(sinif_dersleri, ogrenciler, sec_sinif, sec_sube, [ogr], kurum_adi, egitim_yili),
-                                file_name=f"{sec_sinif}{sec_sube}_{ogr['okul_no']}_{ogr['ad_soyad']}.pdf",
-                                mime="application/pdf",
+            tab_bireysel, tab_sinif = st.tabs(["👤 Bireysel Öğrenci Raporu", "🏫 Şube Geneli Tüm Dersler Matrisi"])
+            sube_ogrencileri = [v for k, v in ogrenciler.items() if k[0] == secilen_sinif and k[1] == secilen_sube]
+            sube_ogrencileri.sort(key=lambda x: int(x["okul_no"]) if str(x["okul_no"]).isdigit() else 999999)
+
+            with tab_bireysel:
+                if not sube_ogrencileri:
+                    st.warning("Bu şubeye ait öğrenci kaydı bulunamadı.")
+                else:
+                    secilen_ogr = st.selectbox(
+                        "Öğrenci Seçin",
+                        options=sube_ogrencileri,
+                        format_func=lambda o: f"{o['okul_no']} - {o['ad_soyad']}",
+                    )
+                    df_ogr = get_student_full_table(sinif_dersleri, ogrenciler, secilen_sinif, secilen_sube, secilen_ogr["okul_no"])
+                    st.dataframe(df_ogr[["Sıra", "Ders Adı", "Dönem Puanı", "Durum"]], use_container_width=True, hide_index=True)
+
+                    col1, col2 = st.columns(2)
+                    with col1:
+                        tek_key = f"tek_pdf_{secilen_sinif}_{secilen_sube}_{secilen_ogr['okul_no']}"
+                        if st.button("📄 Seçili Öğrenci PDF'ini Hazırla", key=f"prep_{tek_key}"):
+                            st.session_state[tek_key] = create_individual_pdf(
+                                sinif_dersleri, ogrenciler, secilen_sinif, secilen_sube, [secilen_ogr], kurum_adi, egitim_yili
                             )
-                        with c2:
-                            if st.button(f"📚 Tüm Şube Bireysel PDF'ini Hazırla ({len(sube_ogr)} Öğrenci)"):
-                                st.session_state["toplu_pdf_hazir"] = create_individual_pdf(
-                                    sinif_dersleri, ogrenciler, sec_sinif, sec_sube, sube_ogr, kurum_adi, egitim_yili
-                                )
-                            if "toplu_pdf_hazir" in st.session_state:
-                                st.download_button(
-                                    "⬇️ Hazırlanan Toplu Şube PDF'ini İndir",
-                                    data=st.session_state["toplu_pdf_hazir"],
-                                    file_name=f"{sec_sinif}{sec_sube}_Tum_Ogrenciler.pdf",
-                                    mime="application/pdf",
-                                )
+                        if tek_key in st.session_state:
+                            st.download_button(
+                                label="⬇️ Seçili Öğrenci Raporunu İndir (Yatay PDF)",
+                                data=st.session_state[tek_key],
+                                file_name=f"{secilen_sinif}{secilen_sube}_{secilen_ogr['okul_no']}_{secilen_ogr['ad_soyad']}.pdf",
+                                mime="application/pdf",
+                                key=f"dl_{tek_key}",
+                            )
+                    with col2:
+                        toplu_key = f"toplu_pdf_bytes_{secilen_sinif}_{secilen_sube}"
+                        if st.button(f"📚 Tüm Şube Bireysel PDF'ini Hazırla ({len(sube_ogrencileri)} Öğrenci)", key=f"btn_hazirla_{secilen_sinif}_{secilen_sube}"):
+                            st.session_state[toplu_key] = create_individual_pdf(
+                                sinif_dersleri, ogrenciler, secilen_sinif, secilen_sube, sube_ogrencileri, kurum_adi, egitim_yili
+                            )
+                        if toplu_key in st.session_state:
+                            st.download_button(
+                                label="⬇️ Hazırlanan Toplu Şube PDF'ini İndir",
+                                data=st.session_state[toplu_key],
+                                file_name=f"{secilen_sinif}{secilen_sube}_Tum_Ogrenciler_Bireysel_Rapor.pdf",
+                                mime="application/pdf",
+                                key=f"dl_toplu_{secilen_sinif}_{secilen_sube}",
+                            )
 
-                with alt2:
-                    df_mat = get_class_matrix_table(sinif_dersleri, ogrenciler, sec_sinif, sec_sube)
-                    st.dataframe(df_mat, use_container_width=True, hide_index=True)
+            with tab_sinif:
+                df_matrix = get_class_matrix_table(sinif_dersleri, ogrenciler, secilen_sinif, secilen_sube)
+                st.dataframe(df_matrix, use_container_width=True, hide_index=True)
+                mat_key = f"matrix_pdf_{secilen_sinif}_{secilen_sube}"
+                if st.button("🖨️ Şube Matris PDF'ini Hazırla", key=f"prep_{mat_key}"):
+                    st.session_state[mat_key] = create_class_matrix_pdf(df_matrix, secilen_sinif, secilen_sube, kurum_adi, egitim_yili)
+                if mat_key in st.session_state:
                     st.download_button(
-                        "🖨️ Şube Matrisini İndir (Yatay PDF)",
-                        data=create_class_matrix_pdf(df_mat, sec_sinif, sec_sube, kurum_adi, egitim_yili),
-                        file_name=f"{sec_sinif}{sec_sube}_Matris.pdf",
+                        label="⬇️ Şube Geneli Tüm Dersler Çizelgesini İndir (Yatay PDF)",
+                        data=st.session_state[mat_key],
+                        file_name=f"{secilen_sinif}{secilen_sube}_Sinif_Puan_Matrisi.pdf",
                         mime="application/pdf",
+                        key=f"dl_{mat_key}",
                     )
 
+    # ---------------------------------------------------------
+    # SEKME 2: KALICI E-OKUL SINAVLARI (EXCEL)
+    # ---------------------------------------------------------
     with sekme_sinavlar:
-        st.caption("1. Dönem (1. Sınav, 2. Sınav, Ortalama) ve 2. Dönem (1. Sınav, 2. Sınav, Ortalama) E-Okul sınav takibi.")
-        if "ex_store" not in st.session_state:
-            st.session_state["ex_store"] = {}
+        st.caption("Yüklediğiniz E-Okul Excel (.xlsx / .xls) sınav dosyaları siz silmeyene kadar kalıcı saklanır.")
 
-        d_col, s_col, u_col = st.columns([1.2, 1.2, 2.6])
-        with d_col:
-            ex_donem = st.selectbox("Dönem", ["1. Dönem", "2. Dönem"], key="ex_d")
-        with s_col:
-            ex_sinav = st.selectbox("Sınav", ["1. Sınav", "2. Sınav"], key="ex_s")
-        with u_col:
-            ex_up = st.file_uploader(f"{ex_donem} - {ex_sinav} PDF", type=["pdf"], key=f"ex_u_{ex_donem}_{ex_sinav}")
+        c1, c2, c3, c4 = st.columns([1.2, 1.2, 1.2, 2.4])
+        with c1:
+            ex_donem = st.selectbox("Dönem", ["1. Dönem", "2. Dönem"], key="ex_xl_donem")
+        with c2:
+            ex_sinav = st.selectbox("Sınav / Mod", ["Tümü (Dosyadan)", "1. Sınav", "2. Sınav"], key="ex_xl_sinav")
+        with c3:
+            varsayilan_ders = st.text_input("Ders Adı (Dosyada yoksa)", value="TÜRKÇE", key="ex_xl_ders")
+        with c4:
+            ex_excel_file = st.file_uploader(
+                "E-Okul Sınav Excel Ekle (.xlsx / .xls)",
+                type=["xlsx", "xls"],
+                key="ex_xl_uploader",
+            )
 
-        if ex_up is not None:
-            slot = f"D{1 if '1.' in ex_donem else 2}_S{1 if '1.' in ex_sinav else 2}"
-            yil_e, ders_e, ogr_e = parse_eokul_pdf(ex_up.getvalue())
-            for k, v in ogr_e.items():
-                base = st.session_state["ex_store"].setdefault(
-                    k,
-                    {
-                        "sinif": v["sinif"],
-                        "sube": v["sube"],
-                        "okul_no": v["okul_no"],
-                        "ad_soyad": v["ad_soyad"],
-                        "dersler": ders_e.get((v["sinif"], v["sube"]), []),
-                        "sinavlar": {"D1_S1": {}, "D1_S2": {}, "D2_S1": {}, "D2_S2": {}},
-                    },
+        if ex_excel_file is not None:
+            sig = f"{ex_donem}_{ex_sinav}_{varsayilan_ders}_{ex_excel_file.name}_{ex_excel_file.size}"
+            if st.session_state.get("last_xl_sig") != sig:
+                yil_xl, ders_xl, ogr_xl = parse_eokul_excel(
+                    ex_excel_file.getvalue(),
+                    ex_excel_file.name,
+                    fallback_ders=varsayilan_ders,
                 )
-                base["sinavlar"][slot] = v["dersler"]
+                st.session_state["last_xl_sig"] = sig
+                if not ogr_xl:
+                    st.error("Excel dosyasında 'Okul No' ve 'Adı Soyadı' sütunları içeren öğrenci satırı bulunamadı.")
+                else:
+                    depo["sinavlar"]["egitim_yili"] = yil_xl
+                    for sk, d_list in ders_xl.items():
+                        mevcut_d = depo["sinavlar"]["dersler"].setdefault(sk, [])
+                        for d in d_list:
+                            if d not in mevcut_d:
+                                mevcut_d.append(d)
 
-        if not st.session_state["ex_store"]:
-            st.info("Sınav kayıtlarını birleştirmek için yukarıdan dönem/sınav seçip PDF yükleyin.")
+                    d_prefix = "D1" if "1." in ex_donem else "D2"
+                    for ok, ov in ogr_xl.items():
+                        kayit = depo["sinavlar"]["ogrenciler"].setdefault(
+                            ok,
+                            {
+                                "sinif": ov["sinif"],
+                                "sube": ov["sube"],
+                                "okul_no": ov["okul_no"],
+                                "ad_soyad": ov["ad_soyad"],
+                                "sinavlar": {"D1_S1": {}, "D1_S2": {}, "D2_S1": {}, "D2_S2": {}},
+                            },
+                        )
+                        for ders_ad, p_info in ov["ders_puanlari"].items():
+                            if ex_sinav == "1. Sınav":
+                                val = p_info["s1"] if p_info["s1"] is not None else p_info["puan"]
+                                if val is not None:
+                                    kayit["sinavlar"][f"{d_prefix}_S1"][ders_ad] = val
+                            elif ex_sinav == "2. Sınav":
+                                val = p_info["s2"] if p_info["s2"] is not None else p_info["puan"]
+                                if val is not None:
+                                    kayit["sinavlar"][f"{d_prefix}_S2"][ders_ad] = val
+                            else:
+                                if p_info["s1"] is not None:
+                                    kayit["sinavlar"][f"{d_prefix}_S1"][ders_ad] = p_info["s1"]
+                                if p_info["s2"] is not None:
+                                    kayit["sinavlar"][f"{d_prefix}_S2"][ders_ad] = p_info["s2"]
+                                if p_info["s1"] is None and p_info["s2"] is None and p_info["puan"] is not None:
+                                    kayit["sinavlar"][f"{d_prefix}_S1"][ders_ad] = p_info["puan"]
+
+                    if ex_excel_file.name not in depo["sinavlar"]["dosyalar"]:
+                        depo["sinavlar"]["dosyalar"].append(ex_excel_file.name)
+                    save_persistent_data(depo)
+                    st.success(f"{ex_excel_file.name} kalıcı sınav kayıtlarına eklendi.")
+
+        if depo["sinavlar"]["dosyalar"]:
+            st.caption("Kayıtlı Sınav Excel Dosyaları: " + ", ".join(depo["sinavlar"]["dosyalar"]))
+        if st.button("🗑️ E-Okul Sınav Kayıtlarını Sil"):
+            depo["sinavlar"] = {
+                "egitim_yili": "2026-2027",
+                "dosyalar": [],
+                "dersler": {},
+                "ogrenciler": {},
+            }
+            save_persistent_data(depo)
+            st.rerun()
+
+        ders_map_xl = depo["sinavlar"]["dersler"]
+        ogr_map_xl = depo["sinavlar"]["ogrenciler"]
+
+        if not ders_map_xl or not ogr_map_xl:
+            st.info("Yukarıdan E-Okul sınav Excel dosyasını (.xlsx veya .xls) yükleyin.")
         else:
-            all_ex = list(st.session_state["ex_store"].values())
-            ex_subeler = sorted({(x["sinif"], x["sube"]) for x in all_ex})
-            es_sinif, es_sube = st.selectbox("Sınav Şubesi", ex_subeler, format_func=lambda x: f"{x[0]}. Sınıf / {x[1]}", key="es_ss")
-            es_ogrs = [x for x in all_ex if x["sinif"] == es_sinif and x["sube"] == es_sube]
-            es_ogr = st.selectbox("Sınav Öğrencisi", es_ogrs, format_func=lambda o: f"{o['okul_no']} - {o['ad_soyad']}", key="es_o")
+            xl_subeler = sorted(ders_map_xl.keys(), key=lambda x: (x[0], x[1]))
+            sec_xl_ss = st.selectbox(
+                "Sınıf ve Şube Seçin",
+                options=xl_subeler,
+                format_func=lambda x: f"{x[0]}. Sınıf / {x[1]} Şubesi",
+                key="xl_ss_sec",
+            )
+            xl_sinif, xl_sube = sec_xl_ss
+            xl_ogrenciler = [v for k, v in ogr_map_xl.items() if k[0] == xl_sinif and k[1] == xl_sube]
+            xl_ogrenciler.sort(key=lambda x: int(x["okul_no"]) if str(x["okul_no"]).isdigit() else 999999)
 
-            dersler = es_ogr.get("dersler", [])
-            s = es_ogr["sinavlar"]
-            rows_ex = []
-            for i, d in enumerate(dersler, start=1):
-                d1s1 = s["D1_S1"].get(d, {}).get("puan_str", "-")
-                d1s2 = s["D1_S2"].get(d, {}).get("puan_str", "-")
-                v1_1 = s["D1_S1"].get(d, {}).get("puan_val")
-                v1_2 = s["D1_S2"].get(d, {}).get("puan_val")
+            sec_xl_ogr = st.selectbox(
+                "Öğrenci Seçin",
+                options=xl_ogrenciler,
+                format_func=lambda o: f"{o['okul_no']} - {o['ad_soyad']}",
+                key="xl_ogr_sec",
+            )
+
+            s_data = sec_xl_ogr["sinavlar"]
+            rows_xl = []
+            for idx, ders in enumerate(ders_map_xl.get((xl_sinif, xl_sube), []), start=1):
+                v1_1 = s_data["D1_S1"].get(ders)
+                v1_2 = s_data["D1_S2"].get(ders)
                 if v1_1 is not None and v1_2 is not None:
-                    d1_ort = f"{(v1_1 + v1_2)/2:.2f}".replace(".", ",")
+                    ort1 = f"{(v1_1 + v1_2) / 2.0:.2f}".replace(".", ",")
                 elif v1_1 is not None:
-                    d1_ort = f"{v1_1:.2f}".replace(".", ",")
+                    ort1 = f"{v1_1:.2f}".replace(".", ",")
                 elif v1_2 is not None:
-                    d1_ort = f"{v1_2:.2f}".replace(".", ",")
+                    ort1 = f"{v1_2:.2f}".replace(".", ",")
                 else:
-                    d1_ort = "-"
+                    ort1 = "-"
 
-                d2s1 = s["D2_S1"].get(d, {}).get("puan_str", "-")
-                d2s2 = s["D2_S2"].get(d, {}).get("puan_str", "-")
-                v2_1 = s["D2_S1"].get(d, {}).get("puan_val")
-                v2_2 = s["D2_S2"].get(d, {}).get("puan_val")
+                v2_1 = s_data["D2_S1"].get(ders)
+                v2_2 = s_data["D2_S2"].get(ders)
                 if v2_1 is not None and v2_2 is not None:
-                    d2_ort = f"{(v2_1 + v2_2)/2:.2f}".replace(".", ",")
+                    ort2 = f"{(v2_1 + v2_2) / 2.0:.2f}".replace(".", ",")
                 elif v2_1 is not None:
-                    d2_ort = f"{v2_1:.2f}".replace(".", ",")
+                    ort2 = f"{v2_1:.2f}".replace(".", ",")
                 elif v2_2 is not None:
-                    d2_ort = f"{v2_2:.2f}".replace(".", ",")
+                    ort2 = f"{v2_2:.2f}".replace(".", ",")
                 else:
-                    d2_ort = "-"
+                    ort2 = "-"
 
-                rows_ex.append({
-                    "Sıra": i,
-                    "Ders Adı": d,
-                    "1. Dönem 1. Sınav": d1s1,
-                    "1. Dönem 2. Sınav": d1s2,
-                    "1. Dönem Ortalama": d1_ort,
-                    "2. Dönem 1. Sınav": d2s1,
-                    "2. Dönem 2. Sınav": d2s2,
-                    "2. Dönem Ortalama": d2_ort,
+                rows_xl.append({
+                    "Sıra": idx,
+                    "Ders Adı": ders,
+                    "1. Dönem 1. Sınav": f"{v1_1:.2f}".replace(".", ",") if v1_1 is not None else "-",
+                    "1. Dönem 2. Sınav": f"{v1_2:.2f}".replace(".", ",") if v1_2 is not None else "-",
+                    "1. Dönem Ortalama": ort1,
+                    "2. Dönem 1. Sınav": f"{v2_1:.2f}".replace(".", ",") if v2_1 is not None else "-",
+                    "2. Dönem 2. Sınav": f"{v2_2:.2f}".replace(".", ",") if v2_2 is not None else "-",
+                    "2. Dönem Ortalama": ort2,
                 })
-            st.dataframe(pd.DataFrame(rows_ex), use_container_width=True, hide_index=True)
+
+            df_xl_view = pd.DataFrame(rows_xl)
+            st.dataframe(df_xl_view, use_container_width=True, hide_index=True)
+
+            xl_pdf_key = f"xl_pdf_{xl_sinif}_{xl_sube}_{sec_xl_ogr['okul_no']}"
+            if st.button("📄 Sınav PDF'ini Hazırla", key=f"prep_{xl_pdf_key}"):
+                st.session_state[xl_pdf_key] = create_excel_exams_pdf(
+                    df_sinav=df_xl_view,
+                    ogr=sec_xl_ogr,
+                    sinif=xl_sinif,
+                    sube=xl_sube,
+                    kurum_adi=kurum_adi,
+                    yil=depo["sinavlar"]["egitim_yili"],
+                )
+            if xl_pdf_key in st.session_state:
+                st.download_button(
+                    label="⬇️ Öğrenci Sınav Raporunu İndir (Yatay PDF)",
+                    data=st.session_state[xl_pdf_key],
+                    file_name=f"{xl_sinif}{xl_sube}_{sec_xl_ogr['okul_no']}_{sec_xl_ogr['ad_soyad']}_Sinavlar.pdf",
+                    mime="application/pdf",
+                    key=f"dl_{xl_pdf_key}",
+                )
 
 except Exception:
     st.error("Uygulama çalışırken hata yakalandı:")
