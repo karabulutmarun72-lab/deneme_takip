@@ -32,8 +32,9 @@ st.set_page_config(
 )
 
 
+@st.cache_resource
 def register_turkish_font():
-    """Sistemdeki Türkçe destekli TTF fontu kaydeder."""
+    """Sistemdeki Türkçe destekli TTF fontu bir kez kaydeder."""
     font_candidates = [
         ("DejaVuSans", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
         ("DejaVuSans-Bold", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
@@ -76,6 +77,7 @@ ROW_RE = re.compile(
 )
 
 
+@st.cache_data(show_spinner=False)
 def parse_eokul_pdf(uploaded_bytes: bytes):
     """
     E-Okul Öğretmen Puan Çizelgesi (IOK10006R1) PDF dosyasını ayrıştırır.
@@ -262,20 +264,25 @@ def get_class_matrix_table(
 # ---------------------------------------------------------
 # 4. REPORTLAB YATAY (LANDSCAPE) PDF RAPOR ÜRETİCİLERİ
 # ---------------------------------------------------------
-def create_individual_pdf(
+@st.cache_data(show_spinner=False)
+def create_individual_pdf_cached(
     sinif_dersleri: dict,
     ogrenciler: dict,
     sinif: int,
     sube: str,
-    hedef_ogrencileri: list,
+    hedef_nos: tuple,
     kurum_adi: str,
     egitim_yili: str,
+    rapor_tarihi: str,
 ) -> bytes:
     """Seçilen tek öğrenci veya şubedeki tüm öğrenciler için yatay bireysel rapor PDF'i üretir."""
+    hedef_ogrencileri = [
+        ogrenciler[(sinif, sube, str(no).strip())]
+        for no in hedef_nos
+        if (sinif, sube, str(no).strip()) in ogrenciler
+    ]
     if not hedef_ogrencileri:
-        hedef_ogrencileri = []
-    elif isinstance(hedef_ogrencileri, dict):
-        hedef_ogrencileri = [hedef_ogrencileri]
+        return b""
 
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(
@@ -342,7 +349,7 @@ def create_individual_pdf(
         elements.append(Paragraph(str(kurum_adi).upper(), title_style))
         elements.append(
             Paragraph(
-                f"{egitim_yili} Eğitim-Öğretim Yılı Bireysel Ders Puanları Raporu | Tarih: {datetime.now().strftime('%d.%m.%Y')}",
+                f"{egitim_yili} Eğitim-Öğretim Yılı Bireysel Ders Puanları Raporu | Tarih: {rapor_tarihi}",
                 subtitle_style,
             )
         )
@@ -430,7 +437,8 @@ def create_individual_pdf(
     return buffer.getvalue()
 
 
-def create_class_matrix_pdf(
+@st.cache_data(show_spinner=False)
+def create_class_matrix_pdf_cached(
     df_matrix: pd.DataFrame,
     sinif: int,
     sube: str,
@@ -649,13 +657,16 @@ def get_student_exams_table(ders_map: dict, ogr_map: dict, sinif: int, sube: str
     return pd.DataFrame(rows)
 
 
-def create_student_exams_pdf(
+@st.cache_data(show_spinner=False)
+def create_student_exams_pdf_cached(
     df_sinav: pd.DataFrame,
-    ogr: dict,
+    ogr_no: str,
+    ogr_ad: str,
     sinif: int,
     sube: str,
     kurum_adi: str,
     yil: str,
+    rapor_tarihi: str,
 ) -> bytes:
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(
@@ -686,11 +697,11 @@ def create_student_exams_pdf(
     elements = [
         Paragraph(str(kurum_adi).upper(), t_style),
         Paragraph(
-            f"{yil} Eğitim-Öğretim Yılı E-Okul Sınav ve Dönem Ortalama Raporu | Tarih: {datetime.now().strftime('%d.%m.%Y')}",
+            f"{yil} Eğitim-Öğretim Yılı E-Okul Sınav ve Dönem Ortalama Raporu | Tarih: {rapor_tarihi}",
             s_style,
         ),
         Paragraph(
-            f"<b>Öğrenci:</b> {ogr.get('okul_no', '')} - {ogr.get('ad_soyad', '')}   |   <b>Sınıf / Şube:</b> {sinif}. Sınıf / {sube} Şubesi",
+            f"<b>Öğrenci:</b> {ogr_no} - {ogr_ad}   |   <b>Sınıf / Şube:</b> {sinif}. Sınıf / {sube} Şubesi",
             b_style,
         ),
         Spacer(1, 0.25 * cm),
@@ -734,6 +745,7 @@ def create_student_exams_pdf(
 # 6. STREAMLIT ARAYÜZÜ
 # ---------------------------------------------------------
 st.title("📊 E-Okul Puan Çizelgesi ve Öğrenci Raporlama Sistemi")
+rapor_tarihi = datetime.now().strftime("%d.%m.%Y")
 
 with st.sidebar:
     st.header("⚙️ Kurum ve Dosya Ayarları")
@@ -817,14 +829,15 @@ with ana_sekme_cizelge:
                     col1, col2 = st.columns(2)
 
                     with col1:
-                        tek_pdf = create_individual_pdf(
+                        tek_pdf = create_individual_pdf_cached(
                             sinif_dersleri=sinif_dersleri,
                             ogrenciler=ogrenciler,
                             sinif=secilen_sinif,
                             sube=secilen_sube,
-                            hedef_ogrencileri=[secilen_ogr],
+                            hedef_nos=(str(secilen_ogr["okul_no"]),),
                             kurum_adi=kurum_adi,
                             egitim_yili=egitim_yili,
+                            rapor_tarihi=rapor_tarihi,
                         )
                         st.download_button(
                             label="📄 Seçili Öğrenci Raporunu İndir (Yatay PDF)",
@@ -840,14 +853,15 @@ with ana_sekme_cizelge:
                             f"📚 Tüm Şube Bireysel PDF'ini Hazırla ({len(sube_ogrencileri)} Öğrenci)",
                             key=f"btn_hazirla_{secilen_sinif}_{secilen_sube}",
                         ):
-                            st.session_state[toplu_key] = create_individual_pdf(
+                            st.session_state[toplu_key] = create_individual_pdf_cached(
                                 sinif_dersleri=sinif_dersleri,
                                 ogrenciler=ogrenciler,
                                 sinif=secilen_sinif,
                                 sube=secilen_sube,
-                                hedef_ogrencileri=sube_ogrencileri,
+                                hedef_nos=tuple(str(o["okul_no"]) for o in sube_ogrencileri),
                                 kurum_adi=kurum_adi,
                                 egitim_yili=egitim_yili,
+                                rapor_tarihi=rapor_tarihi,
                             )
 
                         if toplu_key in st.session_state:
@@ -868,7 +882,7 @@ with ana_sekme_cizelge:
                 )
                 st.dataframe(df_matrix, use_container_width=True, hide_index=True)
 
-                matrix_pdf = create_class_matrix_pdf(
+                matrix_pdf = create_class_matrix_pdf_cached(
                     df_matrix=df_matrix,
                     sinif=secilen_sinif,
                     sube=secilen_sube,
@@ -956,13 +970,15 @@ with ana_sekme_sinavlar:
             df_ex = get_student_exams_table(ders_map, ogr_map, ex_sinif, ex_sube, sec_ex_ogr["okul_no"])
             st.dataframe(df_ex, use_container_width=True, hide_index=True)
 
-            ex_pdf_bytes = create_student_exams_pdf(
+            ex_pdf_bytes = create_student_exams_pdf_cached(
                 df_sinav=df_ex,
-                ogr=sec_ex_ogr,
+                ogr_no=str(sec_ex_ogr.get("okul_no", "")),
+                ogr_ad=str(sec_ex_ogr.get("ad_soyad", "")),
                 sinif=ex_sinif,
                 sube=ex_sube,
                 kurum_adi=kurum_adi,
                 yil=yil,
+                rapor_tarihi=rapor_tarihi,
             )
             st.download_button(
                 label="📄 Öğrenci E-Okul Sınav Raporunu İndir (Yatay PDF)",
